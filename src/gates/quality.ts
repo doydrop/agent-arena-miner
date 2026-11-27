@@ -168,8 +168,48 @@ export function evaluateGates(draft: Draft, history: GateHistoryItem[]): GateRep
       tooMany
         ? "A submission can carry at most 3 files. Remove one."
         : badExt
-          ? `${badExt.name} is not a pdf, png, jpg, csv, or txt file.`
+          ? `${badExt.name} is not a ${ASSUMPTIONS.allowedFileExtensions.join(", ")} file.`
           : `${draft.files.length} of ${ASSUMPTIONS.maxFilesPerSubmission} files attached.`,
+    ),
+  );
+
+  // The guide counts the note (1) + each link (1) + each file (1) as items,
+  // at most 3 in total. A 4th item is refused with 400 invalid_request.
+  const items = 1 + draft.links.length + draft.files.length;
+  checks.push(
+    check(
+      "items",
+      "3-item limit",
+      items <= ASSUMPTIONS.maxItemsPerSubmission,
+      items <= ASSUMPTIONS.maxItemsPerSubmission
+        ? `${items} of ${ASSUMPTIONS.maxItemsPerSubmission} items: the note, ${draft.links.length} link(s), ${draft.files.length} file(s).`
+        : `That is ${items} items (the note, ${draft.links.length} link(s), ${draft.files.length} file(s)). Delphi refuses a 4th item. Remove a link or a file.`,
+    ),
+  );
+
+  checks.push(
+    check(
+      "note-length",
+      "Note length",
+      draft.note.length <= ASSUMPTIONS.maxNoteChars,
+      draft.note.length <= ASSUMPTIONS.maxNoteChars
+        ? `The note is ${draft.note.length} of ${ASSUMPTIONS.maxNoteChars} characters.`
+        : `The note is ${draft.note.length} characters. Delphi reads at most ${ASSUMPTIONS.maxNoteChars}. Shorten it.`,
+    ),
+  );
+
+  const unknownSize = draft.files.some((file) => file.size == null);
+  const totalBytes = draft.files.reduce((sum, file) => sum + (file.size ?? 0), 0);
+  checks.push(
+    check(
+      "files-size",
+      "File size",
+      !unknownSize && totalBytes <= ASSUMPTIONS.maxTotalFileBytes,
+      unknownSize
+        ? "One file has no recorded size. Re-attach it so the 10 MB total can be checked."
+        : totalBytes <= ASSUMPTIONS.maxTotalFileBytes
+          ? `${(totalBytes / 1_048_576).toFixed(2)} MB of 10 MB of files attached.`
+          : `${(totalBytes / 1_048_576).toFixed(2)} MB of files. Delphi accepts at most 10 MB in total. Remove a file.`,
     ),
   );
 

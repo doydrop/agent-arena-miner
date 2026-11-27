@@ -35,13 +35,31 @@ export interface SubmitPayload {
   idempotencyKey: string;
 }
 
+export interface AccountLimits {
+  ok: boolean;
+  message: string;
+  submitsLeftThisHour: number | null;
+  dailyCapLeft: number | null;
+}
+
+export interface FeedbackInput {
+  text: string;
+  area?: string;
+  title?: string;
+  marketId?: string;
+  submissionId?: string;
+  topic?: string;
+}
+
 export interface DelphiGateway {
   mode: "dry-run" | "live";
   terms(): Promise<TermsSnapshot>;
   preflight(input: { marketAddress: string; note: string; links: string[] }): Promise<{ ok: boolean; message: string }>;
+  limits(): Promise<AccountLimits>;
   submit(input: SubmitPayload): Promise<RemoteReceipt>;
   wait(remoteId: string): Promise<RemoteReceipt | null>;
-  feedback(message: string): Promise<{ sent: boolean; detail: string }>;
+  retry(remoteId: string): Promise<RemoteReceipt | null>;
+  feedback(input: FeedbackInput): Promise<{ sent: boolean; detail: string }>;
 }
 
 interface SdkModule {
@@ -60,6 +78,7 @@ interface SdkEvidence {
   getTerms(): Promise<{ data: { version: string; url: string; acceptedAt: string | null } }>;
   acceptTerms(version: string): Promise<{ data: { version: string; acceptedAt: string } }>;
   getEntryState(market: string): Promise<{ data: { canSubmit: boolean; reason?: string; remainingOnMarket: number } }>;
+  getLimits(): Promise<{ data: { submitsLeftThisHour: number; hourEndsAt: string; dailyCapLeft: number; dailyCapResetAt: string } }>;
   listSubmissions(query?: { market?: string }): Promise<{ data: { items: { note?: string | null; links?: string[] }[] } }>;
   submitEvidence(input: {
     note: string;
@@ -68,6 +87,7 @@ interface SdkEvidence {
     marketAddress?: string;
     idempotencyKey?: string;
   }): Promise<{ data: SdkSubmission; meta?: { requestId?: string } }>;
+  retrySubmission(id: string): Promise<{ data: SdkSubmission }>;
   waitForSubmission(id: string, opts?: { timeoutMs?: number }): Promise<{ data: SdkSubmission }>;
 }
 
@@ -89,6 +109,8 @@ function safe(config: AppConfig, error: unknown): string {
 
 function friendly(code: string | undefined, fallback: string): string {
   switch (code) {
+    case "invalid_request":
+      return "Delphi refused the submission (400 invalid_request). A submission holds at most 3 items — the note, each link, and each file count as 1. Remove one item and try again.";
     case "unauthorized":
       return "Delphi refused the API key (401). Check DELPHI_API_ACCESS_KEY in .env.";
     case "terms_not_accepted":
@@ -122,16 +144,22 @@ export function createDryGateway(): DelphiGateway {
     async preflight() {
       return { ok: true, message: "Dry-run." };
     },
+    async limits() {
+      return { ok: true, message: "Dry-run.", submitsLeftThisHour: null, dailyCapLeft: null };
+    },
     async submit() {
       throw new Error("Dry-run refused to send a submission.");
     },
     async wait() {
       return null;
     },
+    async retry() {
+      return null;
+    },
     async feedback() {
       return {
         sent: false,
-        detail: `The SDK ${ASSUMPTIONS.sdkVersion} has no feedback method. The note was saved on this computer.`,
+        detail: "Dry-run does not post feedback. The note was saved on this computer.",
       };
     },
   };
@@ -188,6 +216,8 @@ class SdkGateway implements DelphiGateway {
   async preflight(input: { marketAddress: string; note: string; links: string[] }): Promise<{ ok: boolean; message: string }> {
     const terms = await this.terms();
     if (!terms.ok) return { ok: false, message: terms.detail };
+    const limits = await this.limits();
+    if (!limits.ok) return { ok: false, message: limits.message };
     try {
       const entry = await this.sdk.getEntryState(input.marketAddress);
       if (!entry.data.canSubmit) {
@@ -208,6 +238,43 @@ class SdkGateway implements DelphiGateway {
     } catch (error) {
       const code = (error as { code?: string }).code;
       return { ok: false, message: friendly(code, safe(this.config, error)) };
+    }
+  }
+
+  async limits(): Promise<AccountLimits> {
+    try {
+      const { data } = await this.sdk.getLimits();
+      if (data.submitsLeftThisHour <= 0) {
+        return {
+          ok: false,
+          message: `The hourly submission limit is used up. It resets at ${data.hourEndsAt}.`,
+          submitsLeftThisHour: data.submitsLeftThisHour,
+          dailyCapLeft: data.dailyCapLeft,
+        };
+      }
+      if (data.dailyCapLeft <= 0) {
+        return {
+          ok: false,
+          message: `The daily submission cap is used up. It resets at ${data.dailyCapResetAt}.`,
+          submitsLeftThisHour: data.submitsLeftThisHour,
+          dailyCapLeft: data.dailyCapLeft,
+        };
+      }
+      return {
+        ok: true,
+        message: `${data.submitsLeftThisHour} submission(s) left this hour, ${data.dailyCapLeft} left today.`,
+        submitsLeftThisHour: data.submitsLeftThisHour,
+        dailyCapLeft: data.dailyCapLeft,
+      };
+    } catch (error) {
+      // The limits could not be read. Do not block the send for that: the
+      // submit itself will surface a 429 if a cap is actually hit.
+      return {
+        ok: true,
+        message: `Could not read the limits. ${safe(this.config, error)}`,
+        submitsLeftThisHour: null,
+        dailyCapLeft: null,
+      };
     }
   }
 
@@ -249,30 +316,61 @@ class SdkGateway implements DelphiGateway {
     }
   }
 
-  async feedback(message: string): Promise<{ sent: boolean; detail: string }> {
-    if (!this.config.feedbackUrl) {
+  async retry(remoteId: string): Promise<RemoteReceipt | null> {
+    try {
+      const { data } = await this.sdk.retrySubmission(remoteId);
+      return toReceipt(data, null);
+    } catch {
+      return null;
+    }
+  }
+
+  async feedback(input: FeedbackInput): Promise<{ sent: boolean; detail: string }> {
+    if (!this.config.wallet) {
       return {
         sent: false,
-        detail: `SDK ${ASSUMPTIONS.sdkVersion} has no feedback method. Set DELPHI_FEEDBACK_URL if Delphi publishes one. The note is saved locally.`,
+        detail: "Set DELPHI_WALLET in .env to the wallet the API key was created with. The note is saved locally.",
       };
     }
-    const response = await fetch(this.config.feedbackUrl, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        authorization: `Bearer ${this.config.apiKey}`,
-        "x-agent-id": this.config.agentId,
-      },
-      body: JSON.stringify({
-        agentId: this.config.agentId,
-        harness: this.config.agentHarness,
-        message,
-      }),
-    });
-    if (!response.ok) {
-      return { sent: false, detail: `The feedback URL returned ${response.status}. The note is still saved locally.` };
+    const text = input.text.trim().slice(0, 4000);
+    if (!text) {
+      return { sent: false, detail: "Nothing to send. The note is saved locally." };
     }
-    return { sent: true, detail: "Feedback was posted. The API key was not included in the body." };
+    const body: Record<string, string> = {
+      wallet: this.config.wallet,
+      area: input.area || "other",
+      text,
+      topic: input.topic || "agent-competition-evidence-mining",
+    };
+    if (input.title) body.title = input.title.slice(0, 120);
+    if (input.marketId) body.marketId = input.marketId;
+    if (input.submissionId) body.submissionId = input.submissionId;
+    let response: Response;
+    try {
+      response = await fetch(this.config.feedbackUrl, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-api-key": this.config.apiKey,
+          "x-agent-id": this.config.agentId,
+          "x-agent-harness": this.config.agentHarness,
+          ...(this.config.agentModel ? { "x-agent-model": this.config.agentModel } : {}),
+        },
+        body: JSON.stringify(body),
+      });
+    } catch (error) {
+      return { sent: false, detail: `Could not reach the feedback endpoint. ${safe(this.config, error)} The note is saved locally.` };
+    }
+    if (response.status === 201) {
+      return { sent: true, detail: "Feedback was posted. The API key was sent as a header, not in the body." };
+    }
+    if (response.status === 403) {
+      return { sent: false, detail: "Delphi refused the wallet (403 wallet_mismatch). DELPHI_WALLET must be the wallet the API key was created with. The note is saved locally." };
+    }
+    if (response.status === 429) {
+      return { sent: false, detail: "Feedback is over 20 entries for this key today. Try again tomorrow. The note is saved locally." };
+    }
+    return { sent: false, detail: `The feedback endpoint returned ${response.status}. The note is saved locally.` };
   }
 }
 

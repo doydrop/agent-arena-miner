@@ -125,7 +125,7 @@ export function buildEvidencePdf(input: EvidencePdfInput): Buffer {
     8,
     54,
     muted,
-    `File ${input.fileNumber} of up to ${input.fileLimit}. This PDF counts toward the 3-file limit. Page 1 of 1.`,
+    `Item ${input.fileNumber} of ${input.fileLimit} in this submission. This PDF counts as 1 item. Page 1 of 1.`,
   );
 
   const stream = commands.join("\n");
@@ -169,7 +169,7 @@ export function pdfInputFromDraft(draft: Draft, fileNumber: number): EvidencePdf
   };
 }
 
-/** Add or remove the evidence PDF so the draft stays within the 3-file cap. */
+/** Add or remove the evidence PDF so the draft stays within the 3-item cap. */
 export async function syncEvidencePdf(draft: Draft, dataDir: string, enabled: boolean): Promise<void> {
   draft.files = draft.files.filter((file) => file.role !== "evidence-pdf");
   draft.pdfSkipped = null;
@@ -179,8 +179,12 @@ export async function syncEvidencePdf(draft: Draft, dataDir: string, enabled: bo
     await fs.rm(absolute, { force: true });
     return;
   }
-  if (draft.files.length >= 3) {
-    draft.pdfSkipped = "The PDF was skipped because this draft already has 3 files.";
+  // The note (1) + each link (1) + each file (1) may be at most 3 items.
+  // When the draft already has 2 links, the PDF would be a 4th item, so it
+  // is skipped instead of blocking the draft. The gate still enforces the
+  // total at approve time.
+  if (1 + draft.links.length + draft.files.length + 1 > 3) {
+    draft.pdfSkipped = "The PDF was skipped: the note and links already use the 3-item limit.";
     await fs.rm(absolute, { force: true });
     return;
   }
@@ -192,6 +196,7 @@ export async function syncEvidencePdf(draft: Draft, dataDir: string, enabled: bo
     role: "evidence-pdf",
     name: "evidence-note.pdf",
     type: "application/pdf",
+    size: bytes.length,
     path: relative,
   });
 }

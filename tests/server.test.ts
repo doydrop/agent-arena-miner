@@ -53,11 +53,12 @@ describe("dashboard", () => {
     const rain = state.drafts.find((row: { id: string }) => row.id === "draft-rain");
     expect(coffee.gates.ok).toBe(false);
     expect(rain.gates.ok).toBe(true);
-    expect(rain.files.some((file: { role: string }) => file.role === "evidence-pdf")).toBe(true);
+    // Two links already use the 3-item limit with the note, so the PDF is skipped.
+    expect(rain.files).toHaveLength(0);
     expect(rain.files.length).toBeLessThanOrEqual(3);
     const page = await fetch(`${server.url}/queue`);
     expect(await page.text()).toContain("Evidence Mining");
-    const pdf = await fetch(`${server.url}/api/drafts/draft-rain/files/pdf`);
+    const pdf = await fetch(`${server.url}/api/drafts/draft-coffee/files/pdf`);
     expect((await pdf.text()).startsWith("%PDF-")).toBe(true);
   });
 

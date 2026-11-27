@@ -58,7 +58,7 @@ describe("evidence PDF", () => {
     expect(text).toContain("https://agency.example/october");
     expect(text).toContain("3.1 percent");
     expect(text).toContain("copied from the public page");
-    expect(text).toContain("3-file limit");
+    expect(text).toContain("counts as 1 item");
   });
 
   it("attaches the PDF only when the toggle is on and a file slot remains", async () => {
@@ -70,6 +70,7 @@ describe("evidence PDF", () => {
     const on = draft();
     await syncEvidencePdf(on, dir, true);
     expect(on.files.filter((file) => file.role === "evidence-pdf")).toHaveLength(1);
+    expect(on.files[0].size).toBeGreaterThan(0);
     const saved = await fs.readFile(path.join(dir, "files", "draft-pdf.pdf"));
     expect(saved.subarray(0, 5).toString()).toBe("%PDF-");
 
@@ -80,15 +81,18 @@ describe("evidence PDF", () => {
     ]);
     await syncEvidencePdf(full, dir, true);
     expect(full.files.some((file) => file.role === "evidence-pdf")).toBe(false);
-    expect(full.pdfSkipped).toMatch(/3 files/);
+    expect(full.pdfSkipped).toMatch(/3-item limit/);
 
-    const room = draft([
-      { id: "a", role: "attachment", name: "a.txt", type: "text/plain", path: "files/a.txt" },
-      { id: "b", role: "screenshot", name: "b.png", type: "image/png", path: "files/b.png" },
-    ]);
-    room.id = "draft-room";
-    await syncEvidencePdf(room, dir, true);
-    expect(room.files).toHaveLength(3);
-    expect(room.files[0].role).toBe("evidence-pdf");
+    // Two links already use the limit with the note (1 + 2 = 3), so the PDF
+    // is skipped and the draft stays within the limit.
+    const twoLinks = draft();
+    twoLinks.id = "draft-two-links";
+    twoLinks.links = [
+      { url: "https://agency.example/october", label: "agency.example" },
+      { url: "https://agency.example/november", label: "agency.example" },
+    ];
+    await syncEvidencePdf(twoLinks, dir, true);
+    expect(twoLinks.files.some((file) => file.role === "evidence-pdf")).toBe(false);
+    expect(twoLinks.pdfSkipped).toMatch(/3-item limit/);
   });
 });

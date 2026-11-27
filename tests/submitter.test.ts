@@ -56,8 +56,14 @@ function gateway(submit: DelphiGateway["submit"]): DelphiGateway {
     async preflight() {
       return { ok: true, message: "ok" };
     },
+    async limits() {
+      return { ok: true, message: "ok", submitsLeftThisHour: null, dailyCapLeft: null };
+    },
     submit,
     async wait() {
+      return null;
+    },
+    async retry() {
       return null;
     },
     async feedback() {

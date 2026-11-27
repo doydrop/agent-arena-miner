@@ -60,7 +60,7 @@ describe("quality gates", () => {
   });
 
   it("requires a screenshot for X, Reddit, and paywalled pages", () => {
-    const shot = { id: "screenshot", role: "screenshot" as const, name: "shot.png", type: "image/png", path: "files/shot.png" };
+    const shot = { id: "screenshot", role: "screenshot" as const, name: "shot.png", type: "image/png", size: 1024, path: "files/shot.png" };
     expect(evaluateGates(draft({ kind: "x", requiresScreenshot: true, links: [{ url: "https://x.com/post/1", label: "x.com" }], plainFetch: "failed" }), []).ok).toBe(false);
     expect(evaluateGates(draft({ kind: "reddit", requiresScreenshot: true, links: [{ url: "https://reddit.com/r/test", label: "reddit.com" }] }), []).ok).toBe(false);
     expect(evaluateGates(draft({ kind: "paywall", requiresScreenshot: true, plainFetch: "ok" }), []).checks.find((check) => check.id === "screenshot")?.ok).toBe(false);
@@ -86,8 +86,50 @@ describe("quality gates", () => {
   });
 
   it("holds Approve when there are more than 3 files or a disallowed type", () => {
-    const file = (id: string, name: string) => ({ id, role: "attachment" as const, name, type: "text/plain", path: `files/${name}` });
+    const file = (id: string, name: string, size = 1024) => ({ id, role: "attachment" as const, name, type: "text/plain", size, path: `files/${name}` });
     expect(evaluateGates(draft({ files: [file("a", "a.txt"), file("b", "b.txt"), file("c", "c.txt"), file("d", "d.txt")] }), []).checks.find((check) => check.id === "files")?.ok).toBe(false);
-    expect(evaluateGates(draft({ files: [file("a", "notes.docx")] }), []).ok).toBe(false);
+    expect(evaluateGates(draft({ files: [file("a", "notes.exe")] }), []).ok).toBe(false);
+    // WebP, DOC, and DOCX are allowed by the published guide.
+    expect(evaluateGates(draft({ files: [file("a", "shot.webp")] }), []).checks.find((check) => check.id === "files")?.ok).toBe(true);
+    expect(evaluateGates(draft({ files: [file("a", "notes.docx")] }), []).checks.find((check) => check.id === "files")?.ok).toBe(true);
+  });
+
+  it("counts the note, each link, and each file as one item, at most 3", () => {
+    const file = (id: string, name: string) => ({ id, role: "attachment" as const, name, type: "text/plain", size: 1024, path: `files/${name}` });
+    const pdf = { id: "pdf", role: "evidence-pdf" as const, name: "evidence-note.pdf", type: "application/pdf", size: 2048, path: "files/draft-1.pdf" };
+    // Note + 1 link + PDF = 3 items: passes.
+    expect(evaluateGates(draft({ files: [pdf] }), []).checks.find((check) => check.id === "items")?.ok).toBe(true);
+    // Note + 2 links, no files = 3 items: passes.
+    const twoLinks = draft({
+      links: [
+        { url: "https://agency.example/october", label: "agency.example" },
+        { url: "https://agency.example/november", label: "agency.example" },
+      ],
+      note: `As of 2026-11-16. Side: YES.\n${QUOTE}\nSource:\nhttps://agency.example/october\nhttps://agency.example/november`,
+    });
+    expect(evaluateGates(twoLinks, []).checks.find((check) => check.id === "items")?.ok).toBe(true);
+    // Note + 2 links + PDF = 4 items: the old default, now refused.
+    expect(evaluateGates(draft({ files: [pdf], links: [
+      { url: "https://agency.example/october", label: "agency.example" },
+      { url: "https://agency.example/november", label: "agency.example" },
+    ] }), []).checks.find((check) => check.id === "items")?.ok).toBe(false);
+    // Note + 1 link + 2 files = 4 items: refused as well.
+    expect(evaluateGates(draft({ files: [pdf, file("a", "a.txt")] }), []).checks.find((check) => check.id === "items")?.ok).toBe(false);
+  });
+
+  it("holds Approve when the note is longer than 8,000 characters", () => {
+    const longQuote = `${QUOTE} ${"The figure was revised after the release. ".repeat(200)}`;
+    const longNote = `As of 2026-11-16. Side: YES.\n${longQuote}\nSource:\nhttps://agency.example/october`;
+    expect(longNote.length).toBeGreaterThan(8000);
+    expect(evaluateGates(draft({ quote: longQuote, note: longNote }), []).checks.find((check) => check.id === "note-length")?.ok).toBe(false);
+    expect(evaluateGates(draft(), []).checks.find((check) => check.id === "note-length")?.ok).toBe(true);
+  });
+
+  it("holds Approve when the files total more than 10 MB, or a size is unknown", () => {
+    const file = (id: string, name: string, size?: number) => ({ id, role: "attachment" as const, name, type: "text/plain", size, path: `files/${name}` });
+    expect(evaluateGates(draft({ files: [file("a", "a.txt", 11 * 1024 * 1024)] }), []).checks.find((check) => check.id === "files-size")?.ok).toBe(false);
+    expect(evaluateGates(draft({ files: [file("a", "a.txt", 6 * 1024 * 1024), file("b", "b.txt", 6 * 1024 * 1024)] }), []).checks.find((check) => check.id === "files-size")?.ok).toBe(false);
+    expect(evaluateGates(draft({ files: [file("a", "a.txt", 1024)] }), []).checks.find((check) => check.id === "files-size")?.ok).toBe(true);
+    expect(evaluateGates(draft({ files: [file("a", "a.txt")] }), []).checks.find((check) => check.id === "files-size")?.ok).toBe(false);
   });
 });

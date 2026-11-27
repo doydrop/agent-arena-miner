@@ -13,6 +13,7 @@ export interface AppConfig {
   owner: string;
   acceptTerms: string;
   feedbackUrl: string;
+  wallet: string;
   llmApiKey: string;
   llmBaseUrl: string;
   llmModel: string;
@@ -84,14 +85,15 @@ export function loadConfig(
     root: cwd,
     dataDir: path.resolve(cwd, env.DATA_DIR || "data"),
     apiKey,
-    apiUrl: (env.DELPHI_API_URL || "https://api.delphi.fyi/v1").trim().replace(/\/+$/, ""),
+    apiUrl: (env.DELPHI_API_URL || "https://delphi.fyi/v1").trim().replace(/\/+$/, ""),
     siteUrl: (env.COMPETITION_SITE_URL || "").trim().replace(/\/+$/, ""),
     agentId: (env.AGENT_ID || "evidence-miner").trim() || "evidence-miner",
     agentHarness: (env.AGENT_HARNESS || "evidence-mining-agent").trim() || "evidence-mining-agent",
     agentModel: (env.AGENT_MODEL || "").trim(),
     owner: (env.AGENT_OWNER || "POCONG").trim() || "POCONG",
     acceptTerms: (env.ACCEPT_TERMS || "").trim(),
-    feedbackUrl: (env.DELPHI_FEEDBACK_URL || "").trim(),
+    feedbackUrl: (env.DELPHI_FEEDBACK_URL || "https://feedback.delphi.fyi/v1/feedback").trim(),
+    wallet: (env.DELPHI_WALLET || "").trim(),
     llmApiKey,
     llmBaseUrl: (env.LLM_BASE_URL || "https://api.openai.com/v1").trim().replace(/\/+$/, ""),
     llmModel: (env.LLM_MODEL || "gpt-4o-mini").trim(),

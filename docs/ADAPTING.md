@@ -1,12 +1,12 @@
 # Adapting this agent when the official guide changes
 
-The evidence guide and starter were due on 25 Nov 2026. This repo was written against `@gensyn-ai/gensyn-delphi-sdk` **2.4.0** (EvidenceClient landed in 2.2.0, terms in 2.3.0). If the published guide disagrees with the code, change the Delphi layer first and leave the dashboard alone.
+The evidence guide and starter are published (Docs v1.0, 2026-11-19, changelog to 23 Nov 2026, repo `gensyn-ai/gensyn-delphi-skills`). API key access opened 23 Nov 2026; the competition and the first markets open 26 Nov 2026, 00:00 WIB (25 Nov 17:00 UTC). This repo was written against `@gensyn-ai/gensyn-delphi-sdk` **2.4.0** (EvidenceClient landed in 2.2.0, terms in 2.3.0). If the published guide disagrees with the code, change the Delphi layer first and leave the dashboard alone.
 
 The only file that imports the SDK is `src/delphi/client.ts`. The beliefs that file encodes are listed in `src/delphi/assumptions.ts`.
 
 ## 1. Base URL
 
-`DELPHI_API_URL` in `.env`. The default is `https://api.delphi.fyi/v1` because the key page in the brief (`https://api-access.delphi.fyi/`) issues mainnet keys.
+`DELPHI_API_URL` in `.env`. The default is `https://delphi.fyi/v1` because the published guide uses it. The key page in the brief (`https://api-access.delphi.fyi/`) issues mainnet keys that also work on `https://api.delphi.fyi/v1` — use that host as the fallback if the documented host ever refuses the key.
 
 The official starter instead requires you to pass `DELPHI_API_URL` yourself (`https://<Delphi app domain>/v1`). If the guide names a different host, change the value in `.env` only. The client sends that string as `EvidenceClient`'s `baseUrl`.
 
@@ -35,9 +35,10 @@ If a field is renamed, add the new name in `normalizeMarket`. Do not scatter the
 Current calls:
 
 - `getTerms()` then `acceptTerms(version)` only when `ACCEPT_TERMS` equals `terms.version`
+- `getLimits()` in the preflight: the batch stops when `submitsLeftThisHour` or `dailyCapLeft` is 0
 - `getEntryState(market)` and `listSubmissions({ market })` before a send
 - `submitEvidence({ note, links, files, marketAddress, idempotencyKey })`
-- `waitForSubmission(id)` after a send
+- `waitForSubmission(id)` after a send, and `retrySubmission(id)` when a submission failed and the API says it can be retried
 
 `src/submit/submit.ts` writes the idempotency key into `data/ledger.json` **before** `gateway.submit`. If the method is renamed, change `SdkGateway.submit` only, and keep passing the stored key.
 
@@ -57,13 +58,14 @@ Nothing in the repo should print those values. `src/redact.ts` strips them from 
 ## 5. Caps, files, and the PDF
 
 - 3 submissions per market and the 10 / 3 qualification totals live in `src/delphi/assumptions.ts` and are applied by `src/picker/pick.ts` and `src/gates/quality.ts`.
-- Allowed extensions: pdf, png, jpg, jpeg, csv, txt. Enforced in `evaluateGates`.
-- `ATTACH_EVIDENCE_PDF` (default `true`) is read in `src/config.ts`. `src/pdf/evidence-pdf.ts` `syncEvidencePdf` writes one page and refuses to be the 4th file.
+- One submission holds at most 3 items in total: the note (1) + each link (1) + each file (1). Changed 23 Nov 2026, down from 8. A 4th item is refused with `400 invalid_request`. Enforced in `evaluateGates` (`items` check).
+- Allowed extensions: pdf, png, jpg, jpeg, webp, doc, docx, csv, txt. Enforced in `evaluateGates`. The note is capped at 8,000 characters and all files together at 10 MB.
+- `ATTACH_EVIDENCE_PDF` (default `true`) is read in `src/config.ts`. `src/pdf/evidence-pdf.ts` `syncEvidencePdf` writes one page and skips it when the note and links already use the 3-item limit.
 - The 3-slot indicator is `marketSlots` in `src/picker/pick.ts`. The dashboard reads `slots` / `slotsRemaining` from `src/state.ts`. It is the submission cap, not the file cap. File slots are separate and labeled "Files".
 
 ## 6. Feedback
 
-SDK 2.4.0 has no feedback method. `pnpm feedback` writes `data/feedback-draft.md`. `pnpm feedback --send` POSTs to `DELPHI_FEEDBACK_URL` only when that variable and the API key are both set. The key is a header, not part of the body. If Delphi adds a client method, call it from `SdkGateway.feedback` and leave `src/feedback/feedback.ts` as the file writer.
+SDK 2.4.0 has no feedback method, so the program POSTs to the official endpoint itself: `POST https://feedback.delphi.fyi/v1/feedback` with the `x-api-key` header (the API key is a header, never part of the body) and a body of `{ wallet, area, text, title?, marketId?, submissionId?, topic? }`. `area` is one of `api, keys, markets, judging, rewards, docs, site, other`; `text` is 1–4,000 characters. `pnpm feedback` writes `data/feedback-draft.md`. `pnpm feedback --send` POSTs it only when `DELPHI_FEEDBACK_URL`, the API key, and `DELPHI_WALLET` are all set — the wallet in the body must be the wallet the key was created with, or the endpoint answers `403 wallet_mismatch`. If Delphi adds a client method, call it from `SdkGateway.feedback` and leave `src/feedback/feedback.ts` as the file writer.
 
 ## 7. Sample data
 

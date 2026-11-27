@@ -9,6 +9,8 @@ export interface DraftFile {
   role: FileRole;
   name: string;
   type: string;
+  /** Size in bytes. Set when the file is written, so the 10 MB total can be checked. */
+  size?: number;
   /** Path relative to the data directory. */
   path: string;
 }

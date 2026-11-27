@@ -41,9 +41,13 @@ export async function writeFeedback(
     return {
       file,
       sent: false,
-      detail: "Saved the note. It was not posted. Add --send only after DELPHI_FEEDBACK_URL exists.",
+      detail: "Saved the note. It was not posted. Add --send to post it.",
     };
   }
-  const result = await gateway.feedback(text);
+  const result = await gateway.feedback({
+    text: body,
+    area: "other",
+    title: "Evidence mining feedback",
+  });
   return { file, sent: result.sent, detail: result.detail };
 }

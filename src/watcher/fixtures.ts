@@ -107,6 +107,7 @@ function draft(input: {
       side: input.side,
       quote: input.quote,
       links: input.links,
+      question: input.market.question,
     }),
   };
 }
@@ -254,12 +255,15 @@ export async function seedSample(ledger: Ledger, root: string, attachPdf: boolea
     const relative = "files/draft-game-screenshot.png";
     const source = path.join(root, "public", "sample-post.png");
     await fs.mkdir(path.join(ledger.dir, "files"), { recursive: true });
-    await fs.copyFile(source, path.join(ledger.dir, relative));
+    const copied = path.join(ledger.dir, relative);
+    await fs.copyFile(source, copied);
+    const stat = await fs.stat(copied);
     game.files.push({
       id: "screenshot",
       role: "screenshot",
       name: "sample-post.png",
       type: "image/png",
+      size: stat.size,
       path: relative,
     });
   }

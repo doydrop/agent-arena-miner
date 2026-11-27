@@ -119,6 +119,7 @@ export async function startDashboard(options: {
             role: "screenshot",
             name: safeName(req.headers["x-filename"], `screenshot.${ext}`),
             type,
+            size: bytes.length,
             path: relative,
           });
           await syncEvidencePdf(draft, ledger.dir, config.attachPdf);

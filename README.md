@@ -27,10 +27,10 @@ Yang sudah beres:
 
 Yang masih perlu kamu lakukan:
 
-- [ ] Tanggal **26 Nov 2026, 00:00 WIB** (25 Nov 17:00 UTC), buka [https://api-access.delphi.fyi/](https://api-access.delphi.fyi/) dan buat API key. Simpan di tempat yang cuma kamu yang lihat.
+- [ ] Buka [https://api-access.delphi.fyi/](https://api-access.delphi.fyi/) dan buat API key (akses dibuka 23 Nov 2026, jadi sudah bisa sekarang). Simpan di tempat yang cuma kamu yang lihat. Kompetisi dan pasar pertama buka 26 Nov 2026, 00:00 WIB.
 - [ ] Isi file `.env` (langkahnya di bawah).
 - [ ] Baca terms yang program ini tunjukin, lalu isi `ACCEPT_TERMS`.
-- [ ] Gabung Discord: [https://discord.gg/SaCPyB4fZX](https://discord.gg/SaCPyB4fZX)
+- [ ] Gabung Discord: [https://discord.gg/delphifyi](https://discord.gg/delphifyi)
 - [ ] KYC cuma kalau kamu menang. Jangan dilakukan sekarang.
 
 Satu wallet saja. Jangan buat wallet kedua buat "tambah peluang".
@@ -92,7 +92,7 @@ Yang harus kamu lihat:
 - Browser membuka `http://localhost:3737`. Kalau tidak, buka alamat itu sendiri.
 - Kartu kopi: tombol Approve abu-abu. Tiga kartu lain: Approve hitam.
 - Di setiap kartu dan di sisi kiri ada **3 kotak** (cap per market). Dua kotak terisi artinya 2 dari 3 submission sudah terpakai di data contoh.
-- Ada tautan **Evidence PDF**. Itu lampiran 1 halaman. Dia ikut dihitung di batas 3 file.
+- Ada tautan **Evidence PDF**. Itu lampiran 1 halaman. Dia ikut dihitung di batas 3 item (note + link + file). Kalau sebuah draft sudah punya 2 link, PDF-nya tidak ditambahkan supaya draft tetap dalam batas.
 
 Jendela terminal harus tetap terbuka. Ditutup, halamannya ikut mati.
 
@@ -127,21 +127,23 @@ Matikan di `.env`:
 ATTACH_EVIDENCE_PDF=false
 ```
 
-Lalu jalankan ulang. Kalau sebuah draft sudah punya 3 file, PDF-nya tidak ditambahkan, dan halamannya menjelaskan kenapa.
+Lalu jalankan ulang. Kalau note dan link sebuah draft sudah memakai batas 3 item, PDF-nya tidak ditambahkan, dan halamannya menjelaskan kenapa.
 
-## Besoknya, 26 Nov: isi .env
+## Isi .env
 
 Buka file `.env` dengan Notepad. Jangan diganti namanya jadi `.env.txt`.
 
 ```text
 DELPHI_API_ACCESS_KEY=tempel-di-sini
-COMPETITION_SITE_URL=alamat-yang-ada-di-panduan-resmi
-DELPHI_API_URL=https://api.delphi.fyi/v1
+DELPHI_WALLET=alamat-wallet-yang-dipakai-buat-key
+COMPETITION_SITE_URL=https://competition.delphi.fyi
+DELPHI_API_URL=https://delphi.fyi/v1
 ACCEPT_TERMS=
 ```
 
 - API key cuma ditaruh di sini. Jangan ditempel di chat, Discord, atau screenshot.
-- `COMPETITION_SITE_URL` dan kadang `DELPHI_API_URL` baru pasti setelah panduan resmi terbit (25 Nov). Contohnya ada di `docs/ADAPTING.md`.
+- `DELPHI_WALLET` wajib diisi kalau mau kirim feedback — bounty feedback dibayar ke wallet itu.
+- `COMPETITION_SITE_URL` dan `DELPHI_API_URL` sudah pasti dari panduan resmi (Docs v1.0). Kalau `delphi.fyi` menolak key, coba fallback `https://api.delphi.fyi/v1`.
 - Nama lama `DELPHI_API_KEY` tetap kebaca kalau `DELPHI_API_ACCESS_KEY` kosong.
 
 Simpan. Tutup Notepad.
@@ -193,7 +195,7 @@ Live tidak dijadwalkan. Kamu yang menekan Approve.
 
 - Kirim kutipan yang benar-benar ada di sumber publik.
 - Satu sisi saja untuk tiap market.
-- Maksimal 3 submission per market, maksimal 3 file (pdf, png, jpg, csv, txt).
+- Maksimal 3 submission per market. Satu submission maksimal 3 item: note (1) + tiap link (1) + tiap file (1). File yang boleh: pdf, png, jpg, jpeg, webp, doc, docx, csv, txt. Total file maksimal 10 MB, note maksimal 8.000 karakter.
 - X, Reddit, dan halaman berbayar: tempel teks pentingnya dan lampirkan screenshot yang kelihatan URL-nya dan tanggalnya. Hakim tidak membuka browser.
 - Jangan mengarang fakta. Kalau sumbernya tidak ketemu, draft itu tidak dibuat.
 - Jangan pakai data pribadi orang privat.
@@ -312,7 +314,7 @@ Biarkan `LLM_API_KEY` kosong. Error dari penyedia model tidak menghentikan mode 
 
 ### PDF tidak muncul
 
-`ATTACH_EVIDENCE_PDF=false`, atau draft itu sudah 3 file. Di kartu ada kalimat "The PDF was skipped...". Hapus satu lampiran, atau set variabelnya `true`, lalu Rescan / jalankan ulang.
+`ATTACH_EVIDENCE_PDF=false`, atau note dan link draft itu sudah memakai batas 3 item. Di kartu ada kalimat "The PDF was skipped...". Hapus satu link, atau set variabelnya `true`, lalu Rescan / jalankan ulang.
 
 ### Jam di kartu contoh tertulis WIB
 
