@@ -8,7 +8,9 @@ import type { Side } from "../types.js";
  * These functions decide whether a quote is about the market at all
  * (relevance) and, when the quote carries a number or an outcome word, which
  * side it supports. A quote that names nothing from the market, or that is a
- * disambiguation hatnote, never becomes a draft.
+ * disambiguation hatnote, never becomes a draft. On a threshold market the
+ * quote must also be about the month the market asks for: October data
+ * never decides a November CPI or NFP market.
  */
 
 export const STOPWORDS = new Set(
@@ -49,6 +51,109 @@ export interface Threshold {
   unit: string;
 }
 
+/** A calendar month the market asks about, e.g. November 2026. */
+export interface Period {
+  /** 0-based: 0 is January. */
+  month: number;
+  year: number;
+}
+
+const MONTH_NAMES = [
+  "january",
+  "february",
+  "march",
+  "april",
+  "may",
+  "june",
+  "july",
+  "august",
+  "september",
+  "october",
+  "november",
+  "december",
+];
+const MONTH_ABBR = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+
+function monthIndex(name: string): number {
+  const lower = name.toLowerCase().replace(/\.$/, "");
+  const full = MONTH_NAMES.indexOf(lower);
+  if (full >= 0) return full;
+  if (lower === "sept") return 8;
+  return MONTH_ABBR.indexOf(lower);
+}
+
+/** Full month names first, so "september" wins over "sep" in a match. */
+const MONTH_WORD = [...MONTH_NAMES, "sept", ...MONTH_ABBR].join("|");
+
+/**
+ * The reference period the market asks about: the first "Month YYYY" in
+ * the question, else in the criteria. A release date ("Dec 2", "Nov 29,
+ * 2026") is not a period — only a month directly followed by a year
+ * counts, so "Nov 29, 2026" gives nothing here.
+ */
+export function extractTargetPeriod(question: string, criteria = ""): Period | null {
+  const pattern = new RegExp(`\\b(${MONTH_WORD})\\.?(\\s+)(20\\d{2})\\b`, "gi");
+  for (const text of [question, criteria]) {
+    pattern.lastIndex = 0;
+    const match = pattern.exec(text);
+    if (!match) continue;
+    const month = monthIndex(match[1]);
+    if (month < 0) continue;
+    return { month, year: Number(match[3]) };
+  }
+  return null;
+}
+
+/**
+ * The month a quote's figure belongs to: the first month name that is not
+ * part of a full date ("November 6, 2026" is when the page was written,
+ * not what the figure measures). A bare month ("in October") takes its
+ * year from the publication date; "November 2026" carries its own.
+ * Nothing found means the quote names no period, so nothing can be
+ * checked against it.
+ */
+export function extractQuotePeriod(quote: string, publishedAt: string | null): Period | null {
+  const fullDate = new RegExp(
+    `\\b(?:${MONTH_WORD})\\.?\\s+\\d{1,2},?\\s+20\\d{2}\\b|\\b\\d{1,2}\\s+(?:${MONTH_WORD})\\.?\\s+20\\d{2}\\b`,
+    "gi",
+  );
+  const spans: { start: number; end: number }[] = [];
+  let span: RegExpExecArray | null;
+  while ((span = fullDate.exec(quote)) !== null) {
+    spans.push({ start: span.index, end: span.index + span[0].length });
+  }
+  const mention = new RegExp(`\\b(${MONTH_WORD})\\.?(\\s+(20\\d{2}))?\\b`, "gi");
+  let found: RegExpExecArray | null;
+  while ((found = mention.exec(quote)) !== null) {
+    if (spans.some((range) => found!.index >= range.start && found!.index < range.end)) continue;
+    const month = monthIndex(found[1]);
+    if (month < 0) continue;
+    const year = found[3] ? Number(found[3]) : publishedAt ? Number(publishedAt.slice(0, 4)) : NaN;
+    if (!Number.isFinite(year)) return null;
+    return { month, year };
+  }
+  return null;
+}
+
+export function describePeriod(period: Period): string {
+  return `${MONTH_NAMES[period.month][0].toUpperCase()}${MONTH_NAMES[period.month].slice(1)} ${period.year}`;
+}
+
+/**
+ * A quote is for the right period when no mismatch can be shown. The
+ * check only runs on numeric-threshold markets (CPI, NFP, unemployment,
+ * turnout): those ask for one month's figure. A deadline market ("Will Go
+ * 1.27.5 be released by Dec 2026?") has no threshold, and a November
+ * release is a YES there, not a wrong-period quote — so it is never
+ * rejected by this check.
+ */
+export function periodMatches(quote: string, publishedAt: string | null, anchors: Anchors): boolean {
+  if (!anchors.threshold || !anchors.period) return true;
+  const quoted = extractQuotePeriod(quote, publishedAt);
+  if (!quoted) return true;
+  return quoted.month === anchors.period.month && quoted.year === anchors.period.year;
+}
+
 export interface Anchors {
   /** Distinctive words and phrases from the question and the criteria. */
   entities: string[];
@@ -72,6 +177,8 @@ export interface Anchors {
   dates: string[];
   /** The YES side's threshold, when the market states one. */
   threshold: Threshold | null;
+  /** The month the market asks about ("Nov 2026"), when it names one. */
+  period: Period | null;
 }
 
 export interface NumberHit {
@@ -250,6 +357,7 @@ export function extractAnchors(question: string, criteria = ""): Anchors {
     numbers,
     dates,
     threshold,
+    period: extractTargetPeriod(question, criteria),
   };
 }
 

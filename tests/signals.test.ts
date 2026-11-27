@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { determineSide, extractAnchors, extractNumbers, isRelevant, relevance } from "../src/researcher/signals.js";
+import { determineSide, extractAnchors, extractNumbers, extractQuotePeriod, extractTargetPeriod, isRelevant, periodMatches, relevance } from "../src/researcher/signals.js";
 
 const SWISS_TURNOUT_Q =
   "Will turnout in Switzerland's federal vote of Nov 29, 2026 be at least 50.0%, per the Federal Chancellery?";
@@ -226,5 +226,80 @@ describe("side determination", () => {
       determineSide("On January 2, 2026 the agency published the October figure at 3.1 percent for the sample city.", anchors)
         ?.side,
     ).toBe("YES");
+  });
+});
+
+describe("period check", () => {
+  it("reads the month the market asks about, not its release date", () => {
+    expect(extractTargetPeriod(FSO_Q)).toEqual({ month: 10, year: 2026 });
+    expect(extractTargetPeriod(BLS_Q)).toEqual({ month: 10, year: 2026 });
+    expect(extractTargetPeriod(DESTATIS_Q)).toEqual({ month: 10, year: 2026 });
+    // "Nov 29, 2026" and "Dec 6, 2026" are dates, not reference months.
+    expect(extractTargetPeriod(SWISS_TURNOUT_Q, SWISS_TURNOUT_C)).toBeNull();
+    expect(extractTargetPeriod(MARATHON_Q, MARATHON_C)).toBeNull();
+    // The criteria is the fallback when the question names no month-year.
+    expect(
+      extractTargetPeriod(
+        "Will the BLS Employment Situation report a first-print NFP change of +90,000 or more?",
+        BLS_C,
+      ),
+    ).toEqual({ month: 10, year: 2026 });
+  });
+
+  it("reads the month a quote's figure belongs to, not when it was written", () => {
+    // A bare month takes its year from the publication date.
+    expect(extractQuotePeriod("Consumer prices increased by 0.2% in October", "2026-10-29T00:00:00.000Z")).toEqual({
+      month: 9,
+      year: 2026,
+    });
+    // "November 6, 2026" is when the page was written; "October" is the figure.
+    expect(
+      extractQuotePeriod(
+        "On November 6, 2026 the Bureau published the October Employment Situation.",
+        "2026-11-06T00:00:00.000Z",
+      ),
+    ).toEqual({ month: 9, year: 2026 });
+    // A month-year in the quote carries its own year.
+    expect(
+      extractQuotePeriod(
+        "The Employment Situation for November 2026 is scheduled to be published on Friday, December 4, 2026, at 8:30 a.m.",
+        "2026-11-06T00:00:00.000Z",
+      ),
+    ).toEqual({ month: 10, year: 2026 });
+    // No month named: nothing to check.
+    expect(
+      extractQuotePeriod("The Federal Chancellery reported turnout of 47.2% in the last federal vote.", "2026-11-26T00:00:00.000Z"),
+    ).toBeNull();
+  });
+
+  it("rejects October data for a November CPI or NFP market", () => {
+    const fso = extractAnchors(FSO_Q);
+    expect(periodMatches("Consumer prices increased by 0.2% in October", "2026-10-29T00:00:00.000Z", fso)).toBe(false);
+    expect(
+      periodMatches("Swiss consumer prices rose 1.8 percent in November.", "2026-12-02T00:00:00.000Z", fso),
+    ).toBe(true);
+    const bls = extractAnchors(BLS_Q, BLS_C);
+    expect(
+      periodMatches("Total nonfarm payroll employment rose by 165,000 in October", "2026-11-06T00:00:00.000Z", bls),
+    ).toBe(false);
+    expect(periodMatches("Nonfarm payrolls rose 132,000 in November.", "2026-12-04T00:00:00.000Z", bls)).toBe(true);
+    const destatis = extractAnchors(DESTATIS_Q);
+    expect(
+      periodMatches("Destatis reported the November CPI annual rate at 2.9%.", "2026-11-30T00:00:00.000Z", destatis),
+    ).toBe(true);
+  });
+
+  it("does not apply the check without a threshold or a target month", () => {
+    // A November release is a YES for "released by Dec 2026", not a
+    // wrong-period quote: deadline markets have no threshold, so the
+    // check never rejects them.
+    const go = extractAnchors("Will Go 1.27.5 be released by Dec 2026?");
+    expect(go.threshold).toBeNull();
+    expect(periodMatches("Go 1.27.5 was released in November.", "2026-11-20T00:00:00.000Z", go)).toBe(true);
+    // Turnout asks for a vote, not a month's figure.
+    const swiss = extractAnchors(SWISS_TURNOUT_Q, SWISS_TURNOUT_C);
+    expect(
+      periodMatches("The Federal Chancellery reported turnout of 47.2% in the last federal vote.", "2026-11-26T00:00:00.000Z", swiss),
+    ).toBe(true);
   });
 });

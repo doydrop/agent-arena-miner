@@ -218,7 +218,7 @@ describe("research quality", () => {
     expect(found.rejected).toBe(1);
   });
 
-  it("does not decide a jobs market from its own publication time", async () => {
+  it("rejects October jobs data for a November jobs market", async () => {
     const page = "https://www.bls.gov/news.release/empsit.nr0.htm";
     const market: PickerMarket = {
       address: "0xbls",
@@ -242,7 +242,62 @@ describe("research quality", () => {
       llm: null,
     });
     expect(found.drafts).toHaveLength(0);
+    // The October reference is caught by the period check, not left
+    // undecided: the figure is real, it is just last month's.
+    expect(found.wrongPeriod).toBe(1);
+    expect(found.undecided).toBe(0);
+  });
+
+  it("leaves a November market undecided when the excerpt has no figure", async () => {
+    const page = "https://www.bls.gov/news.release/empsit.nr0.htm";
+    const market: PickerMarket = {
+      address: "0xbls",
+      question: "Will the BLS Employment Situation for Nov 2026 (Dec 4) report a first-print NFP change of +90,000 or more?",
+      shortName: "BLS NFP",
+      status: "open",
+      oddsYes: 0.5,
+      forecasterYes: null,
+      evidenceCutoffAt: "2026-12-04T06:00:00.000Z",
+      closesAt: "2026-12-04T06:00:00.000Z",
+      rewardPotUsd: 20,
+      dataSources: [page],
+      resolutionCriteria: "",
+    };
+    const html =
+      "<p>The Employment Situation for November 2026 is scheduled to be published on Friday, December 4, 2026, at 8:30 a.m.</p>";
+    const found = await researchMarkets(pickMarkets([market], [], SAMPLE_NOW), {
+      fetchImpl: mockFetch({ [page]: html }),
+      llm: null,
+    });
+    expect(found.drafts).toHaveLength(0);
     expect(found.undecided).toBe(1);
+  });
+
+  it("rejects October CPI data for a November CPI market", async () => {
+    const page = "https://www.bfs.admin.ch/en/press-releases";
+    const market: PickerMarket = {
+      address: "0xfso",
+      question: "Will Swiss FSO report Nov 2026 CPI YoY inflation ≥1.6% in its Dec 2 release?",
+      shortName: "FSO CPI",
+      status: "open",
+      oddsYes: 0.5,
+      forecasterYes: null,
+      evidenceCutoffAt: "2026-12-02T06:00:00.000Z",
+      closesAt: "2026-12-02T06:00:00.000Z",
+      rewardPotUsd: 20,
+      dataSources: [page],
+      resolutionCriteria:
+        `"Yes, ≥1.6%": Wins if the Swiss Federal Statistical Office reports November 2026 CPI YoY inflation of 1.6% or higher. ` +
+        `"No, <1.6%": Wins if the figure is below 1.6%.`,
+    };
+    const html =
+      "<p>Swiss CPI inflation was 0.2% in October, the Federal Statistical Office said on October 29, 2026.</p>";
+    const found = await researchMarkets(pickMarkets([market], [], SAMPLE_NOW), {
+      fetchImpl: mockFetch({ [page]: html }),
+      llm: null,
+    });
+    expect(found.drafts).toHaveLength(0);
+    expect(found.wrongPeriod).toBe(1);
   });
 
   it("researches past four empty picks until two drafts exist", async () => {

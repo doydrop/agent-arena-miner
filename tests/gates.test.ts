@@ -98,6 +98,23 @@ describe("quality gates", () => {
     expect(evaluateGates(draft(), []).checks.find((check) => check.id === "relevance")?.ok).toBe(true);
   });
 
+  it("holds Approve when the quote is for a different month than the market asks", () => {
+    const octoberQuote =
+      "Swiss CPI inflation was 0.2% in October, the Federal Statistical Office said on October 29, 2026.";
+    const report = evaluateGates(
+      draft({
+        question: "Will Swiss FSO report Nov 2026 CPI YoY inflation ≥1.6% in its Dec 2 release?",
+        quote: octoberQuote,
+        publishedAt: "2026-10-29T00:00:00.000Z",
+        note: `As of 2026-10-29. Side: NO.\n${octoberQuote}\nSource:\nhttps://agency.example/october`,
+      }),
+      [],
+    );
+    expect(report.checks.find((check) => check.id === "period")?.ok).toBe(false);
+    expect(report.ok).toBe(false);
+    expect(evaluateGates(draft(), []).checks.find((check) => check.id === "period")?.ok).toBe(true);
+  });
+
   it("holds Approve when there are more than 3 files or a disallowed type", () => {
     const file = (id: string, name: string, size = 1024) => ({ id, role: "attachment" as const, name, type: "text/plain", size, path: `files/${name}` });
     expect(evaluateGates(draft({ files: [file("a", "a.txt"), file("b", "b.txt"), file("c", "c.txt"), file("d", "d.txt")] }), []).checks.find((check) => check.id === "files")?.ok).toBe(false);

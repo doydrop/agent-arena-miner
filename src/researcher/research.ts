@@ -8,6 +8,7 @@ import {
   extractAnchors,
   isHatnote,
   isRelevant,
+  periodMatches,
   relevance,
   type Anchors,
 } from "./signals.js";
@@ -27,6 +28,8 @@ export interface ResearchResult {
   rejected: number;
   /** Relevant evidence with no side the program could defend. */
   undecided: number;
+  /** Quotes about the market, but for a different month than it asks for. */
+  wrongPeriod: number;
 }
 
 export function keywords(question: string, criteria = ""): string[] {
@@ -187,6 +190,7 @@ export async function researchMarkets(picks: PickedMarket[], options: ResearchOp
   let empty = 0;
   let rejected = 0;
   let undecided = 0;
+  let wrongPeriod = 0;
 
   // The top picks are often events that have not happened yet (a vote on
   // Nov 29, a jobs report on Dec 4), so their pages carry no decidable
@@ -199,6 +203,7 @@ export async function researchMarkets(picks: PickedMarket[], options: ResearchOp
     const hits = await collectHits(pick.market, keys, anchors, fetchImpl, options.llm ?? null);
     skippedSocial += hits.skippedSocial;
     rejected += hits.rejected;
+    wrongPeriod += hits.wrongPeriod;
     if (hits.hits.length === 0) {
       empty += 1;
       continue;
@@ -275,7 +280,7 @@ export async function researchMarkets(picks: PickedMarket[], options: ResearchOp
     }
   }
 
-  return { drafts, notes, skippedSocial, empty, rejected, undecided };
+  return { drafts, notes, skippedSocial, empty, rejected, undecided, wrongPeriod };
 }
 
 async function collectHits(
@@ -284,12 +289,13 @@ async function collectHits(
   anchors: Anchors,
   fetchImpl: typeof fetch,
   llm: ResearchOptions["llm"],
-): Promise<{ hits: Hit[]; skippedSocial: number; rejected: number }> {
+): Promise<{ hits: Hit[]; skippedSocial: number; rejected: number; wrongPeriod: number }> {
   const hits: Hit[] = [];
   let skippedSocial = 0;
   let rejected = 0;
+  let wrongPeriod = 0;
   const query = keys.slice(0, 6).join(" ");
-  if (!query) return { hits, skippedSocial, rejected };
+  if (!query) return { hits, skippedSocial, rejected, wrongPeriod };
 
   // The market's own dataSources are its resolution sources, so they are
   // read first. Wikipedia comes last and only ever supports a draft.
@@ -319,9 +325,13 @@ async function collectHits(
       rejected += 1;
       continue;
     }
+    if (hit === "period") {
+      wrongPeriod += 1;
+      continue;
+    }
     if (hit) hits.push(hit);
   }
-  return { hits, skippedSocial, rejected };
+  return { hits, skippedSocial, rejected, wrongPeriod };
 }
 
 async function readCandidate(
@@ -331,7 +341,7 @@ async function readCandidate(
   fetchImpl: typeof fetch,
   llm: ResearchOptions["llm"],
   question: string,
-): Promise<Hit | "irrelevant" | null> {
+): Promise<Hit | "irrelevant" | "period" | null> {
   let response: Response;
   try {
     response = await fetchImpl(candidate.url, {
@@ -367,6 +377,10 @@ async function readCandidate(
   // elsewhere on the page (a sidebar, an older listing entry) is not.
   const publishedAt = candidate.date || findDate(quote) || findDate(raw) || findDate(text);
   if (!publishedAt) return null;
+  // On a threshold market the figure must be the month the market asks
+  // for: October CPI never decides a November CPI market, however real
+  // the October figure is. The next candidate gets its turn instead.
+  if (!periodMatches(quote, publishedAt, anchors)) return "period";
   const side = suggested ?? decided?.side ?? null;
   const reason = suggested ? sideNote.trim() : (decided?.reason ?? "");
   return {

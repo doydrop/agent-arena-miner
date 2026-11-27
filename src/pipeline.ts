@@ -171,7 +171,7 @@ function liveSteps(
   started: Date,
   openMarkets: number,
   picked: number,
-  research: { notes: unknown[]; skippedSocial: number; empty: number; rejected: number; undecided: number },
+  research: { notes: unknown[]; skippedSocial: number; empty: number; rejected: number; undecided: number; wrongPeriod: number },
   drafted: number,
 ): RunStep[] {
   const at = clock(started);
@@ -187,6 +187,10 @@ function liveSteps(
     research.undecided > 0
       ? ` ${research.undecided} markets had evidence but no side the evidence could defend.`
       : "";
+  const wrongPeriod =
+    research.wrongPeriod > 0
+      ? ` ${research.wrongPeriod} quotes were for a different month than the market asked about.`
+      : "";
   return [
     { at, title: "Scan markets", detail: `${openMarkets} open markets, read from the competition list.`, state: "done" },
     {
@@ -198,7 +202,7 @@ function liveSteps(
     {
       at,
       title: "Research evidence",
-      detail: `Free sources. ${research.notes.length} notes, ${drafted} new drafts.${social}${empty}${rejected}${undecided}`,
+      detail: `Free sources. ${research.notes.length} notes, ${drafted} new drafts.${social}${empty}${rejected}${undecided}${wrongPeriod}`,
       state: "done",
     },
     {

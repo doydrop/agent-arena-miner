@@ -1,5 +1,5 @@
 import { ASSUMPTIONS } from "../delphi/assumptions.js";
-import { extractAnchors, relevance } from "../researcher/signals.js";
+import { describePeriod, extractAnchors, extractQuotePeriod, periodMatches, relevance } from "../researcher/signals.js";
 import type { Draft, GateCheck, GateHistoryItem, GateReport } from "../types.js";
 
 const ALLOWED = new Set<string>(ASSUMPTIONS.allowedFileExtensions);
@@ -59,7 +59,8 @@ export function evaluateGates(draft: Draft, history: GateHistoryItem[]): GateRep
   // The quote has to be about this market: it must name the market's entity
   // and carry a number, a date, or an outcome word. A disambiguation
   // hatnote ("Not to be confused with ...") never passes.
-  const rel = relevance(quote, extractAnchors(draft.question));
+  const anchors = extractAnchors(draft.question);
+  const rel = relevance(quote, anchors);
   checks.push(
     check(
       "relevance",
@@ -70,6 +71,23 @@ export function evaluateGates(draft: Draft, history: GateHistoryItem[]): GateRep
         : rel.hatnote
           ? "That sentence is a disambiguation note about another page, not evidence about this market."
           : "The quote does not name the market's entity, number, or date. Find an excerpt that is actually about this market.",
+    ),
+  );
+
+  // On a threshold market the figure must be the month the market asks
+  // for. October CPI never decides a November CPI market, so a draft
+  // built from last month's figure stays here even if it names the right
+  // subject.
+  const quotedPeriod = extractQuotePeriod(quote, draft.publishedAt ?? null);
+  const periodOk = periodMatches(quote, draft.publishedAt ?? null, anchors);
+  checks.push(
+    check(
+      "period",
+      "Right period",
+      periodOk,
+      periodOk
+        ? "The excerpt is about the month this market asks for."
+        : `The excerpt reports ${quotedPeriod ? describePeriod(quotedPeriod) : "an earlier month"} figures, but this market asks about ${anchors.period ? describePeriod(anchors.period) : "another month"}. Find an excerpt for the right month.`,
     ),
   );
 
