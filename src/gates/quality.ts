@@ -1,4 +1,5 @@
 import { ASSUMPTIONS } from "../delphi/assumptions.js";
+import { extractAnchors, relevance } from "../researcher/signals.js";
 import type { Draft, GateCheck, GateHistoryItem, GateReport } from "../types.js";
 
 const ALLOWED = new Set<string>(ASSUMPTIONS.allowedFileExtensions);
@@ -52,6 +53,23 @@ export function evaluateGates(draft: Draft, history: GateHistoryItem[]): GateRep
       "Quote included",
       quote.length >= 40,
       quote.length >= 40 ? "The excerpt is long enough to stand on its own." : "Paste a quote of at least 40 characters.",
+    ),
+  );
+
+  // The quote has to be about this market: it must name the market's entity
+  // and carry a number, a date, or an outcome word. A disambiguation
+  // hatnote ("Not to be confused with ...") never passes.
+  const rel = relevance(quote, extractAnchors(draft.question));
+  checks.push(
+    check(
+      "relevance",
+      "Relevant quote",
+      rel.ok,
+      rel.ok
+        ? `Names ${rel.entities.slice(0, 3).join(", ")}${rel.hasNumber ? ", with a figure" : ""}${rel.hasDate ? ", dated" : ""}.`
+        : rel.hatnote
+          ? "That sentence is a disambiguation note about another page, not evidence about this market."
+          : "The quote does not name the market's entity, number, or date. Find an excerpt that is actually about this market.",
     ),
   );
 

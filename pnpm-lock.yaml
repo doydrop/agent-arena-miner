@@ -9,8 +9,8 @@ importers:
   .:
     dependencies:
       '@gensyn-ai/gensyn-delphi-sdk':
-        specifier: 2.4.0
-        version: 2.4.0(typescript@5.9.3)(zod@3.25.76)
+        specifier: 2.4.1
+        version: 2.4.1(typescript@5.9.3)(zod@3.25.76)
       dotenv:
         specifier: ^16.4.7
         version: 16.6.1
@@ -206,8 +206,8 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@gensyn-ai/gensyn-delphi-sdk@2.4.0':
-    resolution: {integrity: sha512-pSLjtfjZp2MdhZtLTNWoCNqGOrMb0sLwUKcAQyH/fpkg6krLC7sqvKn/H6WpqTzz95licuZ0Oo+09BtfLwvoqg==}
+  '@gensyn-ai/gensyn-delphi-sdk@2.4.1':
+    resolution: {integrity: sha512-YfzXVTAOMxmAN9mzvQCLE4wnp7PNvFsXdTgLBO2FffUUJll+Tz77Zqi5NKQzTtjiBGZ6WKAhW39WYyI/FDTYBw==}
 
   '@jridgewell/sourcemap-codec@1.6.0':
     resolution: {integrity: sha512-T7jf+5zgsZHwNJ4lvQ7/aezbyk0nNX+zJVWpmHA7VYsEx7a7qr5Rg5IbtJFqkgze5Y2sruq1RUY8Q837Od7iFw==}
@@ -1382,7 +1382,7 @@ snapshots:
   '@esbuild/win32-x64@0.28.2':
     optional: true
 
-  '@gensyn-ai/gensyn-delphi-sdk@2.4.0(typescript@5.9.3)(zod@3.25.76)':
+  '@gensyn-ai/gensyn-delphi-sdk@2.4.1(typescript@5.9.3)(zod@3.25.76)':
     dependencies:
       '@coinbase/cdp-sdk': 1.62.0(typescript@5.9.3)
       dotenv: 16.6.1

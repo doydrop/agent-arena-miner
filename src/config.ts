@@ -98,7 +98,11 @@ export function loadConfig(
     llmBaseUrl: (env.LLM_BASE_URL || "https://api.openai.com/v1").trim().replace(/\/+$/, ""),
     llmModel: (env.LLM_MODEL || "gpt-4o-mini").trim(),
     live,
-    preferSample: flags.has("--sample") || apiKey.length === 0,
+    // Dry-run research does not need a key: with COMPETITION_SITE_URL set, the
+  // live market list is read and researched in dry-run too, and the dry
+  // gateway refuses to send anything. Sample data is used only when --sample
+  // is passed, or when no site URL is set.
+  preferSample: flags.has("--sample"),
     attachPdf: flagBool(env.ATTACH_EVIDENCE_PDF, true),
     port,
     host: "127.0.0.1",

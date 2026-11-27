@@ -114,6 +114,8 @@ export interface PickerMarket {
   closesAt: string | null;
   rewardPotUsd: number | null;
   dataSources: string[];
+  /** The market's own resolution criteria: what figure, from whom, decides it. */
+  resolutionCriteria: string;
 }
 
 export interface MarketSlots {

@@ -18,11 +18,11 @@ const receipt: RemoteReceipt = {
 };
 
 function draft(overrides: Partial<Draft> = {}): Draft {
-  const quote = "The agency published the October figure at 3.1 percent after the revision.";
+  const quote = "The agency published the October figure at 3.1 percent for the sample city after the revision.";
   return {
     id: "draft-live",
     marketAddress: "0xabc",
-    question: "Will the October figure be above 3 percent?",
+    question: "Will the October figure for the sample city be above 3 percent?",
     shortName: "October",
     side: "YES",
     oddsYes: 0.4,
@@ -58,6 +58,9 @@ function gateway(submit: DelphiGateway["submit"]): DelphiGateway {
     },
     async limits() {
       return { ok: true, message: "ok", submitsLeftThisHour: null, dailyCapLeft: null };
+    },
+    async entryState() {
+      return { ok: true, canSubmit: true, remainingOnMarket: 3, message: "ok" };
     },
     submit,
     async wait() {

@@ -54,7 +54,7 @@ export async function startDashboard(options: {
         return;
       }
       if (req.method === "POST" && pathname === "/api/scan") {
-        await options.run({ config, ledger, log });
+        await options.run({ config, ledger, log, gateway });
         res.writeHead(200, { "content-type": "application/json; charset=utf-8" });
         res.end(await stateJson());
         return;

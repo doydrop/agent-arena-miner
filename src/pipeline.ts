@@ -1,5 +1,6 @@
 import type { AppConfig } from "./config.js";
 import type { Logger } from "./redact.js";
+import type { DelphiGateway } from "./delphi/client.js";
 import { evaluateGates, historyFromSubmissions, needsScreenshot } from "./gates/quality.js";
 import type { Ledger } from "./ledger/store.js";
 import { enforceOneSide, pickMarkets, qualificationOf, type MarketHistory } from "./picker/pick.js";
@@ -14,6 +15,7 @@ export async function runPipeline(options: {
   ledger: Ledger;
   log: Logger;
   fetchImpl?: typeof fetch;
+  gateway?: DelphiGateway;
 }): Promise<RunReport> {
   const { config, ledger } = options;
   const fetchImpl = options.fetchImpl ?? fetch;
@@ -90,7 +92,47 @@ export async function runPipeline(options: {
   const pending = new Set(
     ledger.drafts.filter((draft) => draft.status === "pending").map((draft) => draft.marketAddress.toLowerCase()),
   );
-  const todo = picked.filter((pick) => !pending.has(pick.market.address.toLowerCase()) && pick.remaining > 0);
+  let todo = picked.filter((pick) => !pending.has(pick.market.address.toLowerCase()) && pick.remaining > 0);
+
+  // Pre-research checks, per the official guide: the terms, then the hourly
+  // and daily limits, then the entry state of each market. In dry-run the
+  // gateway answers all of these without calling Delphi, so research
+  // proceeds; in live mode a market that cannot take a submission is never
+  // researched, and an empty hourly limit stops the batch.
+  const gateway = options.gateway ?? null;
+  if (gateway) {
+    if (gateway.mode === "live") {
+      const terms = await gateway.terms();
+      if (!terms.ok) throw new Error(`${terms.detail} Nothing was sent.`);
+    }
+    const limits = await gateway.limits();
+    options.log.info(limits.message);
+    if (!limits.ok) {
+      ledger.markets = markets;
+      ledger.sample = false;
+      ledger.seeded = true;
+      ledger.lastScan = {
+        at: started.toISOString(),
+        openMarkets: markets.filter((market) => market.status === "open").length,
+        picked: picked.length,
+        sources: 0,
+        sample: false,
+      };
+      await ledger.save();
+      return buildReport(config, ledger, false, limits.message, started);
+    }
+    const open: typeof todo = [];
+    for (const pick of todo) {
+      const entry = await gateway.entryState(pick.market.address);
+      if (!entry.ok || !entry.canSubmit) {
+        options.log.info(`Skipped ${pick.market.shortName}: ${entry.message}`);
+        continue;
+      }
+      open.push(pick);
+    }
+    todo = open;
+  }
+
   const research = await researchMarkets(todo, {
     fetchImpl,
     llm: config.llmApiKey
@@ -129,7 +171,7 @@ function liveSteps(
   started: Date,
   openMarkets: number,
   picked: number,
-  research: { notes: unknown[]; skippedSocial: number; empty: number },
+  research: { notes: unknown[]; skippedSocial: number; empty: number; rejected: number; undecided: number },
   drafted: number,
 ): RunStep[] {
   const at = clock(started);
@@ -139,6 +181,12 @@ function liveSteps(
       : "";
   const empty =
     research.empty > 0 ? ` ${research.empty} markets had no dated public excerpt. Nothing was invented.` : "";
+  const rejected =
+    research.rejected > 0 ? ` ${research.rejected} quotes were off-topic for their market.` : "";
+  const undecided =
+    research.undecided > 0
+      ? ` ${research.undecided} markets had evidence but no side the evidence could defend.`
+      : "";
   return [
     { at, title: "Scan markets", detail: `${openMarkets} open markets, read from the competition list.`, state: "done" },
     {
@@ -150,7 +198,7 @@ function liveSteps(
     {
       at,
       title: "Research evidence",
-      detail: `Free sources. ${research.notes.length} notes, ${drafted} new drafts.${social}${empty}`,
+      detail: `Free sources. ${research.notes.length} notes, ${drafted} new drafts.${social}${empty}${rejected}${undecided}`,
       state: "done",
     },
     {

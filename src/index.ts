@@ -52,7 +52,7 @@ async function main(): Promise<void> {
     log.info("Cleared the saved queue.");
   }
   const gateway = await createGateway(config);
-  const report = await runPipeline({ config, ledger, log });
+  const report = await runPipeline({ config, ledger, log, gateway });
   const command = process.argv.slice(2).join(" ");
   const shown = command ? `pnpm start ${command}` : "pnpm start";
   const rendered = renderReport(report, { command: shown, cwd: config.root, owner: config.owner });

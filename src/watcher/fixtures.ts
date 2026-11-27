@@ -15,7 +15,7 @@ const LEAGUE_QUOTE =
 const GAME_QUOTE =
   "Studio Fictional announced a trailer and a release date of 18 Mar 2027 on its official blog. The source is a public X post, so the quote is pasted here with a screenshot.";
 const COFFEE_QUOTE =
-  "A market report says stocks and outstanding contracts are still priced under $4. The source is paywalled, so the screenshot is not attached and Approve stays locked.";
+  "A market report says world coffee prices are still under $4/lb. The source is paywalled, so the screenshot is not attached and Approve stays locked.";
 
 function market(
   address: string,
@@ -36,6 +36,7 @@ function market(
     closesAt: evidenceCutoffAt,
     rewardPotUsd: 120,
     dataSources: [],
+    resolutionCriteria: "",
   };
 }
 
@@ -106,6 +107,7 @@ function draft(input: {
       publishedAt,
       side: input.side,
       quote: input.quote,
+      reason: input.rationale.split(/(?<=[.!?])\s+/)[0],
       links: input.links,
       question: input.market.question,
     }),

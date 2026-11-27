@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { ASSUMPTIONS } from "./assumptions.js";
 import type { AppConfig } from "../config.js";
+import { USER_AGENT } from "../http.js";
 import { redactSecrets } from "../redact.js";
 
 /**
@@ -51,11 +52,20 @@ export interface FeedbackInput {
   topic?: string;
 }
 
+export interface EntryState {
+  ok: boolean;
+  canSubmit: boolean;
+  remainingOnMarket: number | null;
+  message: string;
+}
+
 export interface DelphiGateway {
   mode: "dry-run" | "live";
   terms(): Promise<TermsSnapshot>;
   preflight(input: { marketAddress: string; note: string; links: string[] }): Promise<{ ok: boolean; message: string }>;
   limits(): Promise<AccountLimits>;
+  /** Entry state of one market, checked before research starts on it. */
+  entryState(marketAddress: string): Promise<EntryState>;
   submit(input: SubmitPayload): Promise<RemoteReceipt>;
   wait(remoteId: string): Promise<RemoteReceipt | null>;
   retry(remoteId: string): Promise<RemoteReceipt | null>;
@@ -69,6 +79,7 @@ interface SdkModule {
     agentId?: string;
     agentHarness?: string;
     agentModel?: string;
+    extraHeaders?: Record<string, string>;
   }) => SdkEvidence;
   EvidenceApiError: new (...args: never[]) => Error & { code?: string; status?: number };
   TermsNotAcceptedError: new (...args: never[]) => Error & { terms?: { version: string; url: string } };
@@ -113,6 +124,10 @@ function friendly(code: string | undefined, fallback: string): string {
       return "Delphi refused the submission (400 invalid_request). A submission holds at most 3 items — the note, each link, and each file count as 1. Remove one item and try again.";
     case "unauthorized":
       return "Delphi refused the API key (401). Check DELPHI_API_ACCESS_KEY in .env.";
+    case "no_delphi_account":
+      return "Delphi says this wallet has no Delphi account (403 no_delphi_account). Read https://competition.delphi.fyi/key-recovery.md — it tells a bad key apart from a wallet with no account. Sign in once at delphi.fyi the same way you signed in on the API keys page, wait a minute, and try again. You do not need a new key.";
+    case "not_found":
+      return "Delphi answered 404: this account has no evidence access yet. Register on DoraHacks at https://dorahacks.io/hackathon/delphi-agent-competition2/detail with your Delphi wallet, or wait 15 minutes after registering, then try again.";
     case "terms_not_accepted":
       return "The evidence terms are not accepted yet. Open the terms URL, then set ACCEPT_TERMS to that version.";
     case "cap_reached":
@@ -146,6 +161,9 @@ export function createDryGateway(): DelphiGateway {
     },
     async limits() {
       return { ok: true, message: "Dry-run.", submitsLeftThisHour: null, dailyCapLeft: null };
+    },
+    async entryState() {
+      return { ok: true, canSubmit: true, remainingOnMarket: null, message: "Dry-run." };
     },
     async submit() {
       throw new Error("Dry-run refused to send a submission.");
@@ -278,6 +296,45 @@ class SdkGateway implements DelphiGateway {
     }
   }
 
+  async entryState(marketAddress: string): Promise<EntryState> {
+    try {
+      const { data } = await this.sdk.getEntryState(marketAddress);
+      if (!data.canSubmit) {
+        return {
+          ok: false,
+          canSubmit: false,
+          remainingOnMarket: data.remainingOnMarket,
+          message: `Delphi says this market is not open for a submission.`,
+        };
+      }
+      if (data.remainingOnMarket <= 0) {
+        return {
+          ok: false,
+          canSubmit: false,
+          remainingOnMarket: data.remainingOnMarket,
+          message: "Delphi says there are no submissions left on this market.",
+        };
+      }
+      return {
+        ok: true,
+        canSubmit: true,
+        remainingOnMarket: data.remainingOnMarket,
+        message: `${data.remainingOnMarket} submission(s) left on this market.`,
+      };
+    } catch (error) {
+      // The entry state could not be read. Research is harmless — nothing is
+      // sent without the submit preflight, which checks the state again — so
+      // a read failure does not block research. Only a definite "cannot
+      // submit" answer does.
+      return {
+        ok: true,
+        canSubmit: true,
+        remainingOnMarket: null,
+        message: `Could not read the entry state. ${safe(this.config, error)}`,
+      };
+    }
+  }
+
   async submit(input: SubmitPayload): Promise<RemoteReceipt> {
     const files: Blob[] = [];
     for (const file of input.files.slice(0, ASSUMPTIONS.maxFilesPerSubmission)) {
@@ -351,6 +408,7 @@ class SdkGateway implements DelphiGateway {
         method: "POST",
         headers: {
           "content-type": "application/json",
+          "user-agent": USER_AGENT,
           "x-api-key": this.config.apiKey,
           "x-agent-id": this.config.agentId,
           "x-agent-harness": this.config.agentHarness,
@@ -412,6 +470,9 @@ export async function createGateway(config: AppConfig): Promise<DelphiGateway> {
     agentId: config.agentId,
     agentHarness: config.agentHarness,
     agentModel: config.agentModel || undefined,
+    // The guide wants a User-Agent on every call. The SDK does not send one
+    // by itself, so it rides along as an extra header.
+    extraHeaders: { "User-Agent": USER_AGENT },
   });
   return new SdkGateway(client, config);
 }

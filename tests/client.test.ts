@@ -139,6 +139,54 @@ describe("client limits and retry", () => {
     expect(result.ok).toBe(true);
   });
 
+  it("preflight refuses a note Delphi already has on the market", async () => {
+    const routes = evidenceRoutes(roomyLimits);
+    routes[3] = {
+      match: (u, m) => m === "GET" && u.includes("/submissions"),
+      body: { items: [{ note: "Rain fell in Fictional City.", links: [] }] },
+    };
+    stubFetch(routes);
+    const gateway = await createGateway(makeConfig());
+    const result = await gateway.preflight({
+      marketAddress: "0xmarket",
+      note: "Rain fell in Fictional City.",
+      links: ["https://news-example.invalid/rain"],
+    });
+    expect(result.ok).toBe(false);
+    expect(result.message).toMatch(/already has/);
+  });
+
+  it("entryState reports a market that cannot take a submission", async () => {
+    stubFetch([
+      {
+        match: (u, m) => m === "GET" && u.includes("/entry-state"),
+        body: { canSubmit: false, remainingOnMarket: 0 },
+      },
+    ]);
+    const gateway = await createGateway(makeConfig());
+    const state = await gateway.entryState("0xmarket");
+    expect(state.ok).toBe(false);
+    expect(state.canSubmit).toBe(false);
+    expect(state.remainingOnMarket).toBe(0);
+  });
+
+  it("sends the agent headers and a User-Agent on every call", async () => {
+    const calls: Call[] = [];
+    stubFetch(evidenceRoutes(roomyLimits), calls);
+    const gateway = await createGateway(makeConfig());
+    await gateway.preflight({
+      marketAddress: "0xmarket",
+      note: "Rain fell in Fictional City.",
+      links: ["https://news-example.invalid/rain"],
+    });
+    expect(calls.length).toBeGreaterThan(0);
+    const headers = calls[0].init.headers as Record<string, string>;
+    expect(headers["User-Agent"]).toBe("evidence-miner/1.0");
+    expect(headers["X-Agent-Id"]).toBe("test-agent");
+    expect(headers["X-Agent-Harness"]).toBe("test-harness");
+    expect(headers["Authorization"]).toBe("Bearer test-key-123");
+  });
+
   it("retry returns the receipt for a failed submission", async () => {
     stubFetch([
       {

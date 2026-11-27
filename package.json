@@ -18,7 +18,7 @@
     "feedback": "tsx src/index.ts --feedback"
   },
   "dependencies": {
-    "@gensyn-ai/gensyn-delphi-sdk": "2.4.0",
+    "@gensyn-ai/gensyn-delphi-sdk": "2.4.1",
     "dotenv": "^16.4.7"
   },
   "devDependencies": {

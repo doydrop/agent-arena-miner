@@ -1,6 +1,16 @@
+import { publicFetchHeaders } from "../http.js";
 import { buildNote } from "../note.js";
 import type { Draft, NoteRecord, PickerMarket, Side } from "../types.js";
 import type { PickedMarket } from "../picker/pick.js";
+import {
+  STOPWORDS,
+  determineSide,
+  extractAnchors,
+  isHatnote,
+  isRelevant,
+  relevance,
+  type Anchors,
+} from "./signals.js";
 
 export interface ResearchOptions {
   fetchImpl?: typeof fetch;
@@ -13,21 +23,19 @@ export interface ResearchResult {
   notes: NoteRecord[];
   skippedSocial: number;
   empty: number;
+  /** Pages that opened but had no quote about this market. */
+  rejected: number;
+  /** Relevant evidence with no side the program could defend. */
+  undecided: number;
 }
 
-const STOP = new Set(
-  "will the a an of to in on for and or be is are was were by from at as it this that with above below over under win lose before after during into than then per".split(
-    " ",
-  ),
-);
-
-export function keywords(question: string): string[] {
-  return question
+export function keywords(question: string, criteria = ""): string[] {
+  const words = `${question} ${criteria}`
     .replace(/[?]/g, "")
     .split(/\s+/)
     .map((word) => word.replace(/[^a-z0-9'-]/gi, ""))
-    .filter((word) => word.length > 2 && !STOP.has(word.toLowerCase()))
-    .slice(0, 8);
+    .filter((word) => word.length > 2 && !STOPWORDS.has(word.toLowerCase()));
+  return [...new Set(words)].slice(0, 10);
 }
 
 export function htmlToText(html: string): string {
@@ -58,11 +66,47 @@ export function looksPaywalled(text: string): boolean {
   ].some((phrase) => value.includes(phrase));
 }
 
-export function extractQuote(text: string, keys: string[]): string | null {
+/** Page chrome that reads like a sentence but says nothing: navigation,
+ * language pickers, sign-in prompts. Never a quote. */
+const BOILERPLATE = [
+  "skip to main content",
+  "skip to content",
+  "to main content",
+  "language dropdown",
+  "continue in german",
+  "sign in now",
+  "learn about",
+  "jump to",
+  "zum hauptinhalt",
+];
+
+/**
+ * One sentence from the page that is actually about the market. With anchors
+ * it has to name the market's entity and carry a number, a date, or an
+ * outcome word; without them it falls back to the first keyed sentence.
+ * A disambiguation hatnote ("Not to be confused with ...") is never a quote.
+ * With anchors the most informative sentence wins, not the first one: a
+ * sentence that names the market, carries a date, and decides the side
+ * beats navigation text that happens to mention the subject.
+ */
+export function extractQuote(text: string, keys: string[], anchors?: Anchors): string | null {
   const sentences = text
     .split(/(?<=[.!?])\s+/)
     .map((sentence) => sentence.trim())
-    .filter((sentence) => sentence.length >= 40 && sentence.length <= 420);
+    .filter((sentence) => sentence.length >= 40 && sentence.length <= 420)
+    .filter((sentence) => !isHatnote(sentence))
+    .filter((sentence) => !BOILERPLATE.some((phrase) => sentence.toLowerCase().includes(phrase)));
+  if (anchors) {
+    let best: { sentence: string; score: number } | null = null;
+    for (const sentence of sentences) {
+      const rel = relevance(sentence, anchors);
+      if (!rel.ok) continue;
+      const decided = determineSide(sentence, anchors);
+      const score = rel.score + (rel.hasDate ? 1 : 0) + (decided ? 2 : 0);
+      if (!best || score > best.score) best = { sentence, score };
+    }
+    return best?.sentence ?? null;
+  }
   const keyed = sentences.find((sentence) => keys.some((key) => sentence.toLowerCase().includes(key.toLowerCase())));
   return keyed ?? sentences[0] ?? null;
 }
@@ -70,12 +114,39 @@ export function extractQuote(text: string, keys: string[]): string | null {
 export function findDate(text: string): string | null {
   const iso = text.match(/\b(20\d{2}-\d{2}-\d{2})\b/);
   if (iso) return `${iso[1]}T00:00:00.000Z`;
+  const months = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+  ];
   const month = text.match(
-    /\b(January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{1,2},\s+20\d{2}\b/,
+    /\b(January|February|March|April|May|June|July|August|September|October|November|December)\s+(\d{1,2}),\s+(20\d{2})\b/,
   );
   if (month) {
-    const parsed = Date.parse(month[0]);
-    if (Number.isFinite(parsed)) return new Date(parsed).toISOString();
+    const monthIndex = months.indexOf(month[1]);
+    // Parse as UTC midnight, not local midnight: the date in the source is
+    // the date, whatever timezone this machine runs in.
+    return new Date(Date.UTC(Number(month[3]), monthIndex, Number(month[2]))).toISOString();
+  }
+  // European order, as Swiss and German sources write it: "29 October 2026",
+  // "29 Oct 2026".
+  const dayFirst = text.match(
+    /\b(\d{1,2})\s+(January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\w*\s+(20\d{2})\b/,
+  );
+  if (dayFirst) {
+    const monthIndex = months.findIndex((name) => name.toLowerCase().startsWith(dayFirst[2].toLowerCase().slice(0, 3)));
+    if (monthIndex >= 0) {
+      return new Date(Date.UTC(Number(dayFirst[3]), monthIndex, Number(dayFirst[1]))).toISOString();
+    }
   }
   return null;
 }
@@ -114,18 +185,47 @@ export async function researchMarkets(picks: PickedMarket[], options: ResearchOp
   const notes: NoteRecord[] = [];
   let skippedSocial = 0;
   let empty = 0;
+  let rejected = 0;
+  let undecided = 0;
 
-  for (const pick of picks.slice(0, 4)) {
-    const keys = keywords(pick.market.question);
-    const hits = await collectHits(pick.market, keys, fetchImpl, options.llm ?? null);
+  // The top picks are often events that have not happened yet (a vote on
+  // Nov 29, a jobs report on Dec 4), so their pages carry no decidable
+  // fact. Research further down the list until two drafts exist, at most
+  // eight markets a run, rather than stopping after four empty ones.
+  for (const pick of picks.slice(0, 8)) {
+    if (drafts.length >= 2) break;
+    const keys = keywords(pick.market.question, pick.market.resolutionCriteria);
+    const anchors = extractAnchors(pick.market.question, pick.market.resolutionCriteria);
+    const hits = await collectHits(pick.market, keys, anchors, fetchImpl, options.llm ?? null);
     skippedSocial += hits.skippedSocial;
+    rejected += hits.rejected;
     if (hits.hits.length === 0) {
       empty += 1;
       continue;
     }
-    const primary = hits.hits[0];
-    const links = hits.hits.slice(0, 2).map((hit) => ({ url: hit.url, label: hostOf(hit.url) }));
+    // Wikipedia is a supporting source only: it never carries the draft.
+    const primary = hits.hits.find((hit) => hit.kind !== "wikipedia") ?? null;
+    if (!primary) {
+      empty += 1;
+      continue;
+    }
     const side = pick.side ?? primary.side;
+    if (!side) {
+      // No side the evidence can defend: no draft, never "Side not ready".
+      undecided += 1;
+      continue;
+    }
+    if (pick.side && primary.side && pick.side !== primary.side) {
+      // The market already has submissions on the other side.
+      undecided += 1;
+      continue;
+    }
+    const supporting = hits.hits.filter((hit) => hit !== primary).slice(0, 1);
+    const used = [primary, ...supporting];
+    const links = used.map((hit) => ({ url: hit.url, label: hostOf(hit.url) }));
+    const reason =
+      primary.rationale ||
+      (pick.side ? `Filed on ${pick.side}, the side of an earlier submission on this market.` : "");
     const draft: Draft = {
       id: `draft-${slug(pick.market.address)}`,
       marketAddress: pick.market.address,
@@ -134,7 +234,7 @@ export async function researchMarkets(picks: PickedMarket[], options: ResearchOp
       side,
       oddsYes: pick.probability,
       quote: primary.quote,
-      rationale: primary.rationale,
+      rationale: reason,
       links,
       sourceHost: hostOf(primary.url),
       publishedAt: primary.publishedAt,
@@ -151,9 +251,16 @@ export async function researchMarkets(picks: PickedMarket[], options: ResearchOp
       createdAt: now.toISOString(),
       note: "",
     };
-    draft.note = buildNote(draft);
+    draft.note = buildNote({
+      publishedAt: draft.publishedAt,
+      side,
+      quote: draft.quote,
+      reason,
+      links: draft.links,
+      question: draft.question,
+    });
     drafts.push(draft);
-    for (const [index, hit] of hits.hits.slice(0, 2).entries()) {
+    for (const [index, hit] of used.entries()) {
       notes.push({
         id: `note-${draft.id}-${index + 1}`,
         marketAddress: draft.marketAddress,
@@ -168,24 +275,25 @@ export async function researchMarkets(picks: PickedMarket[], options: ResearchOp
     }
   }
 
-  return { drafts, notes, skippedSocial, empty };
+  return { drafts, notes, skippedSocial, empty, rejected, undecided };
 }
 
 async function collectHits(
   market: PickerMarket,
   keys: string[],
+  anchors: Anchors,
   fetchImpl: typeof fetch,
   llm: ResearchOptions["llm"],
-): Promise<{ hits: Hit[]; skippedSocial: number }> {
+): Promise<{ hits: Hit[]; skippedSocial: number; rejected: number }> {
   const hits: Hit[] = [];
   let skippedSocial = 0;
+  let rejected = 0;
   const query = keys.slice(0, 6).join(" ");
-  if (!query) return { hits, skippedSocial };
+  if (!query) return { hits, skippedSocial, rejected };
 
+  // The market's own dataSources are its resolution sources, so they are
+  // read first. Wikipedia comes last and only ever supports a draft.
   const candidates: { url: string; title: string; date: string | null; kind: Draft["kind"] }[] = [];
-  candidates.push(...(await wikipedia(query, fetchImpl)));
-  candidates.push(...(await gdelt(query, fetchImpl)));
-  candidates.push(...(await googleNews(query, fetchImpl)));
   for (const source of market.dataSources) {
     if (social(source)) {
       skippedSocial += 1;
@@ -193,6 +301,9 @@ async function collectHits(
     }
     candidates.push({ url: source, title: hostOf(source), date: null, kind: "official" });
   }
+  candidates.push(...(await gdelt(query, fetchImpl)));
+  candidates.push(...(await googleNews(query, fetchImpl)));
+  candidates.push(...(await wikipedia(query, fetchImpl)));
 
   const seen = new Set<string>();
   for (const candidate of candidates) {
@@ -203,25 +314,30 @@ async function collectHits(
       skippedSocial += 1;
       continue;
     }
-    const hit = await readCandidate(candidate, keys, fetchImpl, llm, market.question);
+    const hit = await readCandidate(candidate, keys, anchors, fetchImpl, llm, market.question);
+    if (hit === "irrelevant") {
+      rejected += 1;
+      continue;
+    }
     if (hit) hits.push(hit);
   }
-  return { hits, skippedSocial };
+  return { hits, skippedSocial, rejected };
 }
 
 async function readCandidate(
   candidate: { url: string; title: string; date: string | null; kind: Draft["kind"] },
   keys: string[],
+  anchors: Anchors,
   fetchImpl: typeof fetch,
   llm: ResearchOptions["llm"],
   question: string,
-): Promise<Hit | null> {
+): Promise<Hit | "irrelevant" | null> {
   let response: Response;
   try {
     response = await fetchImpl(candidate.url, {
       redirect: "follow",
       signal: AbortSignal.timeout(8000),
-      headers: { accept: "text/html,application/json,text/plain,*/*" },
+      headers: publicFetchHeaders(),
     });
   } catch {
     return null;
@@ -230,21 +346,29 @@ async function readCandidate(
   const raw = (await response.text()).slice(0, 200_000);
   const text = htmlToText(raw);
   const paywalled = looksPaywalled(text);
-  let quote = extractQuote(text, keys);
-  let sideNote = "";
+  let quote = extractQuote(text, keys, anchors);
+  if (!quote) return "irrelevant";
+  let decided = determineSide(quote, anchors);
   let suggested: Side | null = null;
-  if (llm && quote) {
+  let sideNote = "";
+  if (llm) {
     const helped = await summarize(llm, fetchImpl, question, text);
     if (helped?.quote && collapse(text).includes(collapse(helped.quote))) {
+      if (!isRelevant(helped.quote, anchors)) return "irrelevant";
       quote = helped.quote;
       suggested = helped.side;
-      sideNote = helped.side ? ` The model read the excerpt as ${helped.side}.` : "";
+      sideNote = helped.side ? `The model read the excerpt as ${helped.side}.` : "";
+      // The side is read from the quote that is actually filed.
+      decided = determineSide(quote, anchors);
     }
   }
-  if (!quote) return null;
   if (paywalled && looksPaywalled(quote)) return null;
-  const publishedAt = candidate.date || findDate(raw) || findDate(text);
+  // The date inside the quote is the date of the fact; a date from
+  // elsewhere on the page (a sidebar, an older listing entry) is not.
+  const publishedAt = candidate.date || findDate(quote) || findDate(raw) || findDate(text);
   if (!publishedAt) return null;
+  const side = suggested ?? decided?.side ?? null;
+  const reason = suggested ? sideNote.trim() : (decided?.reason ?? "");
   return {
     url: candidate.url,
     title: candidate.title,
@@ -253,10 +377,8 @@ async function readCandidate(
     kind: paywalled ? "paywall" : candidate.kind,
     requiresScreenshot: paywalled,
     plainFetch: "ok",
-    side: suggested,
-    rationale: paywalled
-      ? `The page opened, and it asks a reader to subscribe or sign in. The excerpt was copied from the text that was visible. Attach a screenshot that shows the URL and the date before you approve.${sideNote}`
-      : `The excerpt is copied from the page. The date is taken from the page itself. Basic mode does not decide the truth of the market.${sideNote} Read the quote and set YES or NO before you approve.`,
+    side,
+    rationale: reason,
   };
 }
 
@@ -273,7 +395,7 @@ async function wikipedia(query: string, fetchImpl: typeof fetch): Promise<{ url:
     search.searchParams.set("srlimit", "2");
     search.searchParams.set("utf8", "1");
     search.searchParams.set("format", "json");
-    const response = await fetchImpl(search, { signal: AbortSignal.timeout(8000) });
+    const response = await fetchImpl(search, { signal: AbortSignal.timeout(8000), headers: publicFetchHeaders() });
     if (!response.ok) return [];
     const body = (await response.json()) as { query?: { search?: { title: string }[] } };
     const titles = body.query?.search?.map((row) => row.title) ?? [];
@@ -286,7 +408,7 @@ async function wikipedia(query: string, fetchImpl: typeof fetch): Promise<{ url:
       page.searchParams.set("inprop", "url");
       page.searchParams.set("titles", title);
       page.searchParams.set("format", "json");
-      const info = await fetchImpl(page, { signal: AbortSignal.timeout(8000) });
+      const info = await fetchImpl(page, { signal: AbortSignal.timeout(8000), headers: publicFetchHeaders() });
       if (!info.ok) continue;
       const json = (await info.json()) as {
         query?: { pages?: Record<string, { fullurl?: string; revisions?: { timestamp: string }[] }> };
@@ -314,7 +436,7 @@ async function gdelt(query: string, fetchImpl: typeof fetch): Promise<{ url: str
     url.searchParams.set("maxrecords", "5");
     url.searchParams.set("format", "json");
     url.searchParams.set("sort", "datedesc");
-    const response = await fetchImpl(url, { signal: AbortSignal.timeout(12_000) });
+    const response = await fetchImpl(url, { signal: AbortSignal.timeout(12_000), headers: publicFetchHeaders() });
     if (!response.ok) return [];
     const body = (await response.json()) as { articles?: { url?: string; title?: string; seendate?: string }[] };
     return (body.articles ?? [])
@@ -341,7 +463,7 @@ export function gdeltDate(value: string | undefined): string | null {
 async function googleNews(query: string, fetchImpl: typeof fetch): Promise<{ url: string; title: string; date: string | null; kind: Draft["kind"] }[]> {
   try {
     const url = `https://news.google.com/rss/search?q=${encodeURIComponent(query)}&hl=en-US&gl=US&ceid=US:en`;
-    const response = await fetchImpl(url, { signal: AbortSignal.timeout(8000) });
+    const response = await fetchImpl(url, { signal: AbortSignal.timeout(8000), headers: publicFetchHeaders() });
     if (!response.ok) return [];
     const xml = await response.text();
     const items = [...xml.matchAll(/<item>([\s\S]*?)<\/item>/g)].slice(0, 4);

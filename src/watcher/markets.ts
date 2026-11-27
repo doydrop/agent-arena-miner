@@ -1,9 +1,12 @@
+import { publicFetchHeaders } from "../http.js";
 import type { PickerMarket } from "../types.js";
 
 /**
  * ASSUMPTION: /markets.json is either an array or { markets: [...] }.
  * The starter reads address, question, status, odds.yes, evidenceCutoffAt, dataSources.
- * Aliases below cover likely renames. Unknown records are skipped, not invented.
+ * The competition list also carries resolutionCriteria (what figure, from
+ * whom, decides the market) and delphiUrl. Aliases below cover likely
+ * renames. Unknown records are skipped, not invented.
  */
 export function normalizeMarket(raw: unknown): PickerMarket | null {
   if (!raw || typeof raw !== "object") return null;
@@ -29,6 +32,9 @@ export function normalizeMarket(raw: unknown): PickerMarket | null {
     closesAt: text(row.closesAt ?? row.closeTime ?? row.resolvesAt ?? row.tradingDeadline) || null,
     rewardPotUsd: number(row.rewardPotUsd ?? row.rewardPot ?? row.pot ?? row.judgementPot),
     dataSources: sources,
+    resolutionCriteria: text(
+      row.resolutionCriteria ?? row.criteria ?? row.proof_text ?? row.proofText ?? row.resolution,
+    ),
   };
 }
 
@@ -43,7 +49,10 @@ export function parseMarketFeed(body: unknown): PickerMarket[] {
 
 export async function fetchMarkets(siteUrl: string, fetchImpl: typeof fetch = fetch): Promise<PickerMarket[]> {
   const url = new URL("/markets.json", siteUrl.endsWith("/") ? siteUrl : `${siteUrl}/`);
-  const response = await fetchImpl(url, { signal: AbortSignal.timeout(15_000) });
+  const response = await fetchImpl(url, {
+    signal: AbortSignal.timeout(15_000),
+    headers: publicFetchHeaders(),
+  });
   if (!response.ok) throw new Error(`GET /markets.json failed (${response.status}).`);
   return parseMarketFeed(await response.json());
 }

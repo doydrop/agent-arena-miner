@@ -2,7 +2,7 @@
 
 Program kecil buat kompetisi **Agent Arena: Evidence Mining** (Delphi / Gensyn). Dia cari bukti publik untuk market Yes/No, nunjukin draft-nya di halaman review, dan **baru kirim kalau kamu yang menekan Approve**.
 
-Mode awalnya uji coba. Tanpa API key pun dia tetap jalan, pakai **data contoh** (bukan market beneran), dan tidak mengirim apa pun ke Delphi.
+Mode awalnya uji coba. Tanpa API key pun dia tetap jalan dan tidak mengirim apa pun ke Delphi. Kalau `COMPETITION_SITE_URL` terisi (sudah ada di `.env.example`), dry-run membaca dan meriset daftar market beneran; data contoh cuma muncul kalau URL-nya kosong atau kamu pakai `--sample`.
 
 Halaman review-nya ada di komputer kamu sendiri: [http://localhost:3737](http://localhost:3737)
 
@@ -10,8 +10,9 @@ Halaman review-nya ada di komputer kamu sendiri: [http://localhost:3737](http://
 
 1. Baca daftar market (odds, waktu tutup, batas bukti, pot hadiah).
 2. Pilih market yang odds-nya kira-kira 20–80%, yang mendekati batas waktu, dan yang masih membantu syarat kualifikasi (10 submission yang dinilai, di minimal 3 market).
-3. Cari kutipan dari sumber gratis: Wikipedia, GDELT, RSS berita, dan situs yang tertulis di market. Tidak ada kunci LLM pun tetap jalan.
-4. Cek dulu: link kebuka dengan fetch biasa (tanpa browser), ada tanggal, ada kutipan, bukan pengulangan, satu sisi saja, dan maksimal 3 submission per market. X, Reddit, dan halaman berbayar wajib screenshot.
+3. Cari kutipan dari sumber gratis, urutannya: dulu situs resolusi market itu sendiri (mis. `bk.admin.ch`, `destatis.de`, `bls.gov`), lalu GDELT dan RSS berita, terakhir Wikipedia — itu pun cuma pendukung, tidak pernah jadi sumber utama. Kutipan harus nyebut entitas, angka, atau tanggal yang relevan sama pertanyaan market; kalimat pengalih ("Not to be confused with ...") langsung dibuang. Tidak ada kunci LLM pun tetap jalan.
+4. Sisi (YES/NO) ditentukan otomatis dari bukti: angka di kutipan dibandingkan sama threshold di kriteria resolusi market, atau dari kata hasil (disetujui/ditolak, lolos/gagal). Kalau buktinya tidak bisa menentukan sisi, tidak ada draft — tidak pernah ada draft "Side not ready".
+5. Cek dulu: link kebuka dengan fetch biasa (tanpa browser), ada tanggal, ada kutipan, kutipannya relevan, bukan pengulangan, satu sisi saja, dan maksimal 3 submission per market. X, Reddit, dan halaman berbayar wajib screenshot.
 5. Kamu review. Approve / Reject / Edit.
 6. Kalau lagi mode live, yang kamu Approve dikirim. Kuncinya idempotency disimpan dulu sebelum kirim, jadi kalau putus tinggal diulang dengan kunci yang sama.
 7. Hasilnya nyimpan di `data/ledger.json` dan keliatan di tab Ledger.
@@ -24,10 +25,10 @@ Yang sudah beres:
 
 - [x] Akun Delphi
 - [x] Daftar di DoraHacks
+- [x] Buka [https://api-access.delphi.fyi/](https://api-access.delphi.fyi/) dan buat API key (dibuat 27 Nov 2026, status Active). Simpan di tempat yang cuma kamu yang lihat. Kompetisi dan pasar pertama buka 26 Nov 2026, 00:00 WIB.
 
 Yang masih perlu kamu lakukan:
 
-- [ ] Buka [https://api-access.delphi.fyi/](https://api-access.delphi.fyi/) dan buat API key (akses dibuka 23 Nov 2026, jadi sudah bisa sekarang). Simpan di tempat yang cuma kamu yang lihat. Kompetisi dan pasar pertama buka 26 Nov 2026, 00:00 WIB.
 - [ ] Isi file `.env` (langkahnya di bawah).
 - [ ] Baca terms yang program ini tunjukin, lalu isi `ACCEPT_TERMS`.
 - [ ] Gabung Discord: [https://discord.gg/delphifyi](https://discord.gg/delphifyi)
@@ -87,16 +88,16 @@ pnpm start --dry-run
 
 Yang harus kamu lihat:
 
-- Tulisan **TEST MODE — NOTHING IS SENT** dan **sample data, not a real market**.
-- Empat kandidat. Yang kopi bertuliskan `needs screenshot`.
+- Tulisan **TEST MODE — NOTHING IS SENT**.
+- Daftar market beneran dari kompetisi (bukan data contoh), karena `COMPETITION_SITE_URL` sudah terisi di `.env.example`. Program meriset market itu dari sumber publik dan nunjukin draft-nya di halaman review — tapi tidak mengirim apa pun.
 - Browser membuka `http://localhost:3737`. Kalau tidak, buka alamat itu sendiri.
-- Kartu kopi: tombol Approve abu-abu. Tiga kartu lain: Approve hitam.
-- Di setiap kartu dan di sisi kiri ada **3 kotak** (cap per market). Dua kotak terisi artinya 2 dari 3 submission sudah terpakai di data contoh.
+- Setiap draft punya sisi (YES/NO) dan alasan satu kalimat. Kalau buktinya tidak bisa menentukan sisi, market itu tidak dapat draft.
+- Di setiap kartu dan di sisi kiri ada **3 kotak** (cap per market). Kotak kosong = sisa jatah. Maksimal 3 submission per market.
 - Ada tautan **Evidence PDF**. Itu lampiran 1 halaman. Dia ikut dihitung di batas 3 item (note + link + file). Kalau sebuah draft sudah punya 2 link, PDF-nya tidak ditambahkan supaya draft tetap dalam batas.
 
 Jendela terminal harus tetap terbuka. Ditutup, halamannya ikut mati.
 
-Data contoh itu fiktif (Fictional City, Imaginary League, dan seterusnya). Bukan market Delphi. Tidak ada yang dikirim.
+Mau lihat data contoh (Fictional City, Imaginary League, dan seterusnya)? Jalankan `pnpm start --sample`. Data contoh itu fiktif. Bukan market Delphi. Tidak ada yang dikirim.
 
 ## Pakai halamannya
 

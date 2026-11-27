@@ -23,6 +23,7 @@ function market(overrides: Partial<PickerMarket> = {}): PickerMarket {
     closesAt: "2026-12-02T00:00:00.000Z",
     rewardPotUsd: 100,
     dataSources: [],
+    resolutionCriteria: "",
     ...overrides,
   };
 }

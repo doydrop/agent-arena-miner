@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { evaluateGates } from "../src/gates/quality.js";
 import type { Draft, GateHistoryItem } from "../src/types.js";
 
-const QUOTE = "The agency published the October figure at 3.1 percent after the revision on the public site.";
+const QUOTE = "The agency published the October figure at 3.1 percent for the sample city after the revision on the public site.";
 
 function draft(overrides: Partial<Draft> = {}): Draft {
   const quote = overrides.quote ?? QUOTE;
@@ -10,7 +10,7 @@ function draft(overrides: Partial<Draft> = {}): Draft {
   return {
     id: "draft-1",
     marketAddress: "0xabc",
-    question: "Will the October figure be above 3 percent?",
+    question: "Will the October figure for the sample city be above 3 percent?",
     shortName: "October",
     side: "YES",
     oddsYes: 0.42,
@@ -83,6 +83,19 @@ describe("quality gates", () => {
     expect(evaluateGates(draft({ side: "NO", note: `As of 2026-11-16. Side: NO.\n${QUOTE}` }), [past({ side: "YES" })]).checks.find((check) => check.id === "side")?.ok).toBe(false);
     const full = [past(), past({ links: ["https://agency.example/two"] }), past({ links: ["https://agency.example/three"] })];
     expect(evaluateGates(draft(), full).checks.find((check) => check.id === "cap")?.ok).toBe(false);
+  });
+
+  it("holds Approve when the quote is not about this market", () => {
+    const report = evaluateGates(
+      draft({
+        quote: "Not to be confused with the 2026 Texas Senate election, this page is about another vote entirely.",
+        note: `As of 2026-11-16: Not to be confused with the 2026 Texas Senate election, this page is about another vote entirely.\nSide: YES.\nSource:\nhttps://agency.example/october`,
+      }),
+      [],
+    );
+    expect(report.checks.find((check) => check.id === "relevance")?.ok).toBe(false);
+    expect(report.ok).toBe(false);
+    expect(evaluateGates(draft(), []).checks.find((check) => check.id === "relevance")?.ok).toBe(true);
   });
 
   it("holds Approve when there are more than 3 files or a disallowed type", () => {
