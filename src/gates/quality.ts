@@ -1,5 +1,5 @@
 import { ASSUMPTIONS } from "../delphi/assumptions.js";
-import { describePeriod, extractAnchors, extractQuotePeriod, periodMatches, relevance } from "../researcher/signals.js";
+import { describePeriod, extractAnchors, extractNumbers, extractQuotePeriod, periodMatches, relevance } from "../researcher/signals.js";
 import type { Draft, GateCheck, GateHistoryItem, GateReport } from "../types.js";
 
 const ALLOWED = new Set<string>(ASSUMPTIONS.allowedFileExtensions);
@@ -40,6 +40,173 @@ function isHttp(url: string): boolean {
   }
 }
 
+const NAV_PHRASES = [
+  "go to content",
+  "go to navigation",
+  "go to footer",
+  "skip to content",
+  "skip to main",
+  "skip to navigation",
+  "skip to footer",
+  "skip to ",
+  "click to expand",
+  "click to collapse",
+  "opens new window",
+  "home help",
+];
+
+const LANGUAGE_SWITCH = /\b(fran[cç]ais|deutsch|espa[nñ]ol|english)\b/i;
+
+const MONTH_NAMES = [
+  "january",
+  "february",
+  "march",
+  "april",
+  "may",
+  "june",
+  "july",
+  "august",
+  "september",
+  "october",
+  "november",
+  "december",
+];
+const MONTH_ABBR = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+const MONTH_WORD = [...MONTH_NAMES, "sept", ...MONTH_ABBR].join("|");
+
+export interface CalendarDate {
+  year: number;
+  month: number;
+  day: number;
+  raw: string;
+}
+
+function monthIndex(name: string): number {
+  const lower = name.toLowerCase().replace(/\.$/, "");
+  const full = MONTH_NAMES.indexOf(lower);
+  if (full >= 0) return full;
+  if (lower === "sept") return 8;
+  return MONTH_ABBR.indexOf(lower);
+}
+
+/** Full calendar dates named in a question or quote, including abbreviations. */
+export function extractCalendarDates(text: string): CalendarDate[] {
+  const dates: CalendarDate[] = [];
+  const seen = new Set<string>();
+  const push = (year: number, month: number, day: number, raw: string) => {
+    if (month < 0 || month > 11 || day < 1 || day > 31) return;
+    const key = `${year}-${month}-${day}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    dates.push({ year, month, day, raw: raw.trim() });
+  };
+  const monthDayYear = new RegExp(`\\b(${MONTH_WORD})\\.?\\s+(\\d{1,2}),?\\s+(20\\d{2})\\b`, "gi");
+  let match: RegExpExecArray | null;
+  while ((match = monthDayYear.exec(text)) !== null) {
+    push(Number(match[3]), monthIndex(match[1]), Number(match[2]), match[0]);
+  }
+  const dayMonthYear = new RegExp(`\\b(\\d{1,2})\\s+(${MONTH_WORD})\\.?\\s+(20\\d{2})\\b`, "gi");
+  while ((match = dayMonthYear.exec(text)) !== null) {
+    push(Number(match[3]), monthIndex(match[2]), Number(match[1]), match[0]);
+  }
+  const iso = /\b(20\d{2})-(\d{2})-(\d{2})\b/g;
+  while ((match = iso.exec(text)) !== null) {
+    push(Number(match[1]), Number(match[2]) - 1, Number(match[3]), match[0]);
+  }
+  return dates;
+}
+
+export function formatCalendarDate(date: CalendarDate): string {
+  const name = MONTH_NAMES[date.month];
+  return `${name[0].toUpperCase()}${name.slice(1)} ${date.day}, ${date.year}`;
+}
+
+function sameCalendarDay(a: CalendarDate, b: CalendarDate): boolean {
+  return a.year === b.year && a.month === b.month && a.day === b.day;
+}
+
+function isYearNumber(value: number): boolean {
+  return Number.isInteger(value) && value >= 1900 && value <= 2099;
+}
+
+function dateSpans(text: string): { start: number; end: number }[] {
+  return extractCalendarDates(text).map((date) => {
+    const start = text.toLowerCase().indexOf(date.raw.toLowerCase());
+    return { start, end: start >= 0 ? start + date.raw.length : -1 };
+  }).filter((span) => span.start >= 0);
+}
+
+/** A figure or a calendar/period date, not a comma, a year, or a day inside a date. */
+export function hasConcreteFact(quote: string, publishedAt: string | null): boolean {
+  if (extractCalendarDates(quote).length > 0) return true;
+  if (extractQuotePeriod(quote, publishedAt)) return true;
+  const spans = dateSpans(quote);
+  return extractNumbers(quote).some((hit) => {
+    if (!/\d/.test(hit.raw)) return false;
+    if (hit.unit === "" && isYearNumber(hit.value)) return false;
+    if (spans.some((span) => hit.index >= span.start && hit.index < span.end)) return false;
+    return true;
+  });
+}
+
+/**
+ * Page chrome, language switchers, or a list of headlines. None of that is
+ * a fact about the market.
+ */
+export function boilerplateReason(quote: string): string | null {
+  const lower = quote.toLowerCase();
+  const nav = NAV_PHRASES.find((phrase) => lower.includes(phrase));
+  if (nav) {
+    return `The quote looks like site navigation ("${nav.trim()}"), not evidence. Find an excerpt that states a fact about this market.`;
+  }
+  if (LANGUAGE_SWITCH.test(quote) && /\b(home|help|menu|navigation|footer|content)\b/i.test(quote)) {
+    return "The quote looks like a page menu or language switcher, not evidence. Find an excerpt that states a fact about this market.";
+  }
+  const headlines = (lower.match(/\bheadlines\b/g) ?? []).length;
+  const bylines = (quote.match(/\bBy\s+[A-Z][a-z]+(?:\s+[A-Z][a-z]+)+/g) ?? []).length;
+  if (headlines >= 2 || bylines >= 2) {
+    return "The quote is a list of headlines or bylines, not a dated fact about this market. Find an excerpt that states the result or figure.";
+  }
+  const fragments = quote
+    .split(/\n+|(?<=\bHeadlines\b)/i)
+    .map((part) => part.trim())
+    .filter(Boolean);
+  const shortTitles = fragments.filter(
+    (part) => part.length > 0 && part.length <= 80 && !/[.!?]$/.test(part) && /^[A-Z]/.test(part),
+  );
+  if (shortTitles.length >= 3) {
+    return "The quote is a list of short headlines, not a dated fact about this market. Find an excerpt that states the result or figure.";
+  }
+  return null;
+}
+
+function isWikipedia(url: string): boolean {
+  try {
+    const host = new URL(url).hostname.toLowerCase().replace(/^www\./, "");
+    return host === "wikipedia.org" || host.endsWith(".wikipedia.org");
+  } catch {
+    return false;
+  }
+}
+
+function wikipediaSourceReason(links: { url: string }[]): string | null {
+  const httpLinks = links.filter((link) => {
+    try {
+      const parsed = new URL(link.url);
+      return parsed.protocol === "http:" || parsed.protocol === "https:";
+    } catch {
+      return false;
+    }
+  });
+  if (httpLinks.length === 0) return null;
+  const primary = httpLinks[0];
+  const onlyWiki = httpLinks.every((link) => isWikipedia(link.url));
+  if (onlyWiki || isWikipedia(primary.url)) {
+    return "Wikipedia cannot be the only or main source. Use a primary source (the official release or a first-hand report) and keep Wikipedia as a supporting link at most.";
+  }
+  return null;
+}
+
 function check(id: string, label: string, ok: boolean, detail: string): GateCheck {
   return { id, label, ok, detail };
 }
@@ -53,6 +220,16 @@ export function evaluateGates(draft: Draft, history: GateHistoryItem[]): GateRep
       "Quote included",
       quote.length >= 40,
       quote.length >= 40 ? "The excerpt is long enough to stand on its own." : "Paste a quote of at least 40 characters.",
+    ),
+  );
+
+  const chrome = boilerplateReason(quote);
+  checks.push(
+    check(
+      "boilerplate",
+      "Not boilerplate",
+      !chrome,
+      chrome ?? "The excerpt is a statement, not a menu, navigation, or headline list.",
     ),
   );
 
@@ -77,19 +254,30 @@ export function evaluateGates(draft: Draft, history: GateHistoryItem[]): GateRep
   // On a threshold market the figure must be the month the market asks
   // for. October CPI never decides a November CPI market, so a draft
   // built from last month's figure stays here even if it names the right
-  // subject.
+  // subject. The same check also rejects a date for a different event
+  // (August 31 by-elections on a December 7 market) and a quote with no
+  // concrete number or date at all.
   const quotedPeriod = extractQuotePeriod(quote, draft.publishedAt ?? null);
   const periodOk = periodMatches(quote, draft.publishedAt ?? null, anchors);
-  checks.push(
-    check(
-      "period",
-      "Right period",
-      periodOk,
-      periodOk
-        ? "The excerpt is about the month this market asks for."
-        : `The excerpt reports ${quotedPeriod ? describePeriod(quotedPeriod) : "an earlier month"} figures, but this market asks about ${anchors.period ? describePeriod(anchors.period) : "another month"}. Find an excerpt for the right month.`,
-    ),
-  );
+  const marketDates = extractCalendarDates(draft.question);
+  const quoteDates = extractCalendarDates(quote);
+  const eventOk =
+    marketDates.length === 0 ||
+    quoteDates.length === 0 ||
+    quoteDates.some((quoted) => marketDates.some((market) => sameCalendarDay(quoted, market)));
+  const factOk = hasConcreteFact(quote, draft.publishedAt ?? null);
+  const datedOk = periodOk && eventOk && factOk;
+  let periodDetail = "The excerpt has a dated fact about this market.";
+  if (!periodOk) {
+    periodDetail = `The excerpt reports ${quotedPeriod ? describePeriod(quotedPeriod) : "an earlier month"} figures, but this market asks about ${anchors.period ? describePeriod(anchors.period) : "another month"}. Find an excerpt for the right month.`;
+  } else if (!eventOk) {
+    periodDetail = `The excerpt is about ${quoteDates.map(formatCalendarDate).join(" and ")}, but this market asks about ${marketDates.map(formatCalendarDate).join(" and ")}. Find an excerpt for the right date.`;
+  } else if (!factOk) {
+    periodDetail = "The quote has no concrete number or date. Find an excerpt that states a figure or a dated fact about this market.";
+  } else if (anchors.period) {
+    periodDetail = "The excerpt is about the month this market asks for.";
+  }
+  checks.push(check("period", "Right period", datedOk, periodDetail));
 
   const dated = Date.parse(draft.publishedAt ?? "");
   checks.push(
@@ -108,6 +296,16 @@ export function evaluateGates(draft: Draft, history: GateHistoryItem[]): GateRep
       "Source URL",
       isHttp(primary),
       isHttp(primary) ? primary : "Add an http or https link to the source.",
+    ),
+  );
+
+  const wiki = wikipediaSourceReason(draft.links);
+  checks.push(
+    check(
+      "source",
+      "Source quality",
+      !wiki,
+      wiki ?? "The main source is not Wikipedia.",
     ),
   );
 
@@ -262,6 +460,18 @@ export function evaluateGates(draft: Draft, history: GateHistoryItem[]): GateRep
   );
 
   return { ok: checks.every((item) => item.ok), checks };
+}
+
+/** First failing reasons, for the CLI quality-gate step and the dashboard. */
+export function qualityGateDetail(drafts: Draft[], history: GateHistoryItem[]): string {
+  const held = drafts
+    .filter((draft) => draft.status === "pending")
+    .map((draft) => evaluateGates(draft, history).checks.find((item) => !item.ok)?.detail)
+    .filter((detail): detail is string => Boolean(detail));
+  if (held.length === 0) {
+    return "A URL has to open once with no browser. X, Reddit, and paywalls need a quote and a screenshot.";
+  }
+  return `${held.length} draft${held.length === 1 ? "" : "s"} held at the gate. ${held.join(" ")}`;
 }
 
 export function historyFromSubmissions(

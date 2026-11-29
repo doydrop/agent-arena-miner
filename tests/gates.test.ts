@@ -162,4 +162,112 @@ describe("quality gates", () => {
     expect(evaluateGates(draft({ files: [file("a", "a.txt", 1024)] }), []).checks.find((check) => check.id === "files-size")?.ok).toBe(true);
     expect(evaluateGates(draft({ files: [file("a", "a.txt")] }), []).checks.find((check) => check.id === "files-size")?.ok).toBe(false);
   });
+
+  it("rejects Elections Canada navigation about a different by-election date", () => {
+    const quote =
+      "Election Night Results - Electoral Districts Go to content Go to navigation Go to footer Home Help (opens new window) Français August 31, 2026 By-elections Election Results --> Message Board (click to expand collapse ) The validated results for the August 31, 2026 by-elections are posted here.";
+    const report = evaluateGates(
+      draft({
+        question: "Will the Liberals win at least 4 of the 6 Dec 7, 2026 federal by-elections, per Elections Canada's results?",
+        quote,
+        publishedAt: "2026-09-01T00:00:00.000Z",
+        links: [
+          { url: "https://enr.elections.ca/electoral-districts", label: "enr.elections.ca" },
+          { url: "https://www.elections.ca/", label: "elections.ca" },
+        ],
+        note: `As of 2026-09-01. Side: YES.\n${quote}\nSource:\nhttps://enr.elections.ca/electoral-districts`,
+      }),
+      [],
+    );
+    const boilerplate = report.checks.find((check) => check.id === "boilerplate");
+    const period = report.checks.find((check) => check.id === "period");
+    expect(boilerplate?.ok).toBe(false);
+    expect(boilerplate?.detail).toMatch(/navigation/i);
+    expect(period?.ok).toBe(false);
+    expect(period?.detail).toMatch(/August 31, 2026/);
+    expect(period?.detail).toMatch(/December 7, 2026/);
+    expect(report.ok).toBe(false);
+  });
+
+  it("rejects a Philstar headline list with Wikipedia as a supporting link", () => {
+    const quote =
+      "Alvarez, SJ Headlines DND, DMW warn vs Russia jobs luring Pinoys to war zones By Rhodina Villanueva Headlines Senate wraps up budget debates; bloodbath looms By Neil Jayson Servallos Headlines China not opposed to Philippines defense partnerships, but...";
+    const report = evaluateGates(
+      draft({
+        question: "Will PSA report Philippine Nov 2026 headline inflation at ≥7.8% in its Dec 4, 2026 release?",
+        quote,
+        publishedAt: "2026-11-29T00:00:00.000Z",
+        links: [
+          { url: "https://www.philstar.com/headlines", label: "philstar.com" },
+          { url: "https://en.wikipedia.org/wiki/Inflation", label: "en.wikipedia.org" },
+        ],
+        note: `As of 2026-11-29. Side: YES.\n${quote}\nSource:\nhttps://www.philstar.com/headlines`,
+      }),
+      [],
+    );
+    const boilerplate = report.checks.find((check) => check.id === "boilerplate");
+    const relevance = report.checks.find((check) => check.id === "relevance");
+    const period = report.checks.find((check) => check.id === "period");
+    const source = report.checks.find((check) => check.id === "source");
+    expect(boilerplate?.ok).toBe(false);
+    expect(boilerplate?.detail).toMatch(/headline/i);
+    expect(relevance?.ok).toBe(false);
+    expect(period?.ok).toBe(false);
+    expect(period?.detail).toMatch(/no concrete number or date/i);
+    expect(source?.ok).toBe(true);
+    expect(report.ok).toBe(false);
+  });
+
+  it("passes a dated, relevant PSA inflation excerpt", () => {
+    const quote =
+      "The Philippine Statistics Authority (PSA) reported November 2026 headline inflation at 8.1 percent in its December 4, 2026 release.";
+    const report = evaluateGates(
+      draft({
+        question: "Will PSA report Philippine Nov 2026 headline inflation at ≥7.8% in its Dec 4, 2026 release?",
+        quote,
+        publishedAt: "2026-12-04T00:00:00.000Z",
+        links: [{ url: "https://psa.gov.ph/statistics/headline-inflation", label: "psa.gov.ph" }],
+        note: `As of 2026-12-04. Side: YES.\n${quote}\nSource:\nhttps://psa.gov.ph/statistics/headline-inflation`,
+      }),
+      [],
+    );
+    expect(report.checks.find((check) => check.id === "boilerplate")?.ok).toBe(true);
+    expect(report.checks.find((check) => check.id === "relevance")?.ok).toBe(true);
+    expect(report.checks.find((check) => check.id === "period")?.ok).toBe(true);
+    expect(report.checks.find((check) => check.id === "source")?.ok).toBe(true);
+    expect(report.ok).toBe(true);
+  });
+
+  it("holds Approve when Wikipedia is the only or main source", () => {
+    const quote =
+      "The Philippine Statistics Authority (PSA) reported November 2026 headline inflation at 8.1 percent in its December 4, 2026 release.";
+    const wikiOnly = evaluateGates(
+      draft({
+        question: "Will PSA report Philippine Nov 2026 headline inflation at ≥7.8% in its Dec 4, 2026 release?",
+        quote,
+        publishedAt: "2026-12-04T00:00:00.000Z",
+        links: [{ url: "https://en.wikipedia.org/wiki/Inflation", label: "en.wikipedia.org" }],
+        note: `As of 2026-12-04. Side: YES.\n${quote}\nSource:\nhttps://en.wikipedia.org/wiki/Inflation`,
+      }),
+      [],
+    );
+    expect(wikiOnly.checks.find((check) => check.id === "source")?.ok).toBe(false);
+    expect(wikiOnly.checks.find((check) => check.id === "source")?.detail).toMatch(/Wikipedia/i);
+    expect(wikiOnly.ok).toBe(false);
+    const wikiSecond = evaluateGates(
+      draft({
+        question: "Will PSA report Philippine Nov 2026 headline inflation at ≥7.8% in its Dec 4, 2026 release?",
+        quote,
+        publishedAt: "2026-12-04T00:00:00.000Z",
+        links: [
+          { url: "https://psa.gov.ph/statistics/headline-inflation", label: "psa.gov.ph" },
+          { url: "https://en.wikipedia.org/wiki/Inflation", label: "en.wikipedia.org" },
+        ],
+        note: `As of 2026-12-04. Side: YES.\n${quote}\nSource:\nhttps://psa.gov.ph/statistics/headline-inflation`,
+      }),
+      [],
+    );
+    expect(wikiSecond.checks.find((check) => check.id === "source")?.ok).toBe(true);
+    expect(wikiSecond.ok).toBe(true);
+  });
 });

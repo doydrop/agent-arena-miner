@@ -1,7 +1,7 @@
 import type { AppConfig } from "./config.js";
 import type { Logger } from "./redact.js";
 import type { DelphiGateway } from "./delphi/client.js";
-import { evaluateGates, historyFromSubmissions, needsScreenshot } from "./gates/quality.js";
+import { evaluateGates, historyFromSubmissions, needsScreenshot, qualityGateDetail } from "./gates/quality.js";
 import type { Ledger } from "./ledger/store.js";
 import { enforceOneSide, pickMarkets, qualificationOf, type MarketHistory } from "./picker/pick.js";
 import { syncEvidencePdf } from "./pdf/evidence-pdf.js";
@@ -163,7 +163,14 @@ export async function runPipeline(options: {
   await ledger.save();
 
   const report = buildReport(config, ledger, false, null, started);
-  report.steps = liveSteps(started, openMarkets, picked.length, research, oneSide.length);
+  report.steps = liveSteps(
+    started,
+    openMarkets,
+    picked.length,
+    research,
+    oneSide.length,
+    qualityGateDetail(ledger.drafts, historyFromSubmissions(ledger.submissions)),
+  );
   return report;
 }
 
@@ -173,6 +180,7 @@ function liveSteps(
   picked: number,
   research: { notes: unknown[]; skippedSocial: number; empty: number; rejected: number; undecided: number; wrongPeriod: number },
   drafted: number,
+  gateDetail: string,
 ): RunStep[] {
   const at = clock(started);
   const social =
@@ -208,7 +216,7 @@ function liveSteps(
     {
       at,
       title: "Quality gate",
-      detail: "A URL has to open once with no browser. X, Reddit, and paywalls need a quote and a screenshot.",
+      detail: gateDetail,
       state: "done",
     },
     {
@@ -233,7 +241,14 @@ export function buildReport(
     const gates = evaluateGates(draft, history);
     const needsShot = needsScreenshot(draft) && !draft.files.some((file) => file.role === "screenshot");
     const tone = gates.ok ? "ok" : "warn";
-    const status = gates.ok ? "ready for review" : needsShot ? "needs screenshot" : "held at the gate";
+    const fail = gates.checks.find((item) => !item.ok);
+    const status = gates.ok
+      ? "ready for review"
+      : needsShot && (fail?.id === "screenshot" || fail?.id === "fetch")
+        ? "needs screenshot"
+        : fail
+          ? `held: ${fail.id}`
+          : "held at the gate";
     return {
       question: draft.question,
       side: draft.side,
@@ -273,7 +288,7 @@ export function buildReport(
     {
       at,
       title: "Quality gate",
-      detail: "A URL has to open once with no browser. X, Reddit, and paywalls need a quote and a screenshot.",
+      detail: qualityGateDetail(pending, history),
       state: "done",
     },
     {

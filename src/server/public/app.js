@@ -233,6 +233,10 @@ function card(draft) {
   article.append(checks);
 
   const fail = draft.gates.checks.find((check) => !check.ok);
+  const fails = draft.gates.checks.filter((check) => !check.ok);
+  if (fails.length) {
+    article.append(el("ul", { className: "fail-list" }, fails.map((check) => el("li", {}, check.detail))));
+  }
   const approve = el(
     "button",
     { className: "approve", "data-action": "approve", "data-id": draft.id, disabled: blocked ? "disabled" : null, title: fail ? fail.detail : "Approve" },

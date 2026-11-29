@@ -135,6 +135,7 @@ describe("anchor entities", () => {
     expect(extractNumbers("The winner finished in 2:03:00.")).toEqual([
       { value: 7380, unit: "s", index: 23, raw: "2:03:00" },
     ]);
+    expect(extractNumbers("Alvarez, SJ Headlines DND, DMW warn vs Russia jobs.").some((hit) => /\d/.test(hit.raw))).toBe(false);
     const bls = extractAnchors(BLS_Q, BLS_C);
     expect(
       determineSide(
@@ -180,6 +181,12 @@ describe("relevance filter", () => {
   it("rejects a quote about a different market", () => {
     const anchors = extractAnchors(DESTATIS_Q);
     expect(isRelevant("The Federal Chancellery reported turnout of 47.2% in the last federal vote.", anchors)).toBe(false);
+  });
+
+  it("does not treat 'headline' as the market's entity", () => {
+    const anchors = extractAnchors("Will PSA report Philippine Nov 2026 headline inflation at ≥7.8% in its Dec 4, 2026 release?");
+    expect(anchors.entities).not.toContain("headline");
+    expect(anchors.entities).toEqual(expect.arrayContaining(["psa", "inflation"]));
   });
 });
 

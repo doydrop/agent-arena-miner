@@ -28,7 +28,7 @@ export const STOPWORDS = new Set(
  * is a real subject.
  */
 export const GENERIC = new Set(
-  "report reports reported release releases released published publish change more least its first print percent result results resolution criteria corrected yes no win wins rate may jan feb mar apr jun jul aug sep oct nov dec january february march april june july august september october november december".split(
+  "report reports reported release releases released published publish change more least its first print percent result results resolution criteria corrected yes no win wins rate headline headlines may jan feb mar apr jun jul aug sep oct nov dec january february march april june july august september october november december".split(
     " ",
   ),
 );
@@ -213,12 +213,14 @@ export function extractNumbers(text: string): NumberHit[] {
   // "per cent" needs its own pass because the space splits the word.
   const percentWord = /(-?[\d,]+(?:\.\d+)?)\s*per\s+cent\b/gi;
   while ((match = percentWord.exec(text)) !== null) {
+    if (!/\d/.test(match[1])) continue;
     const value = Number(match[1].replace(/,/g, ""));
     if (!Number.isFinite(value)) continue;
     hits.push({ value, unit: "%", index: match.index, raw: match[1] });
   }
   const percent = /(-?[\d,]+(?:\.\d+)?)\s*percent\b/gi;
   while ((match = percent.exec(text)) !== null) {
+    if (!/\d/.test(match[1])) continue;
     const value = Number(match[1].replace(/,/g, ""));
     if (!Number.isFinite(value)) continue;
     const at = match.index;
@@ -227,6 +229,7 @@ export function extractNumbers(text: string): NumberHit[] {
   }
   const plain = /(-?[\d,]+(?:\.\d+)?)\s*(%|seats?|articles?)?/gi;
   while ((match = plain.exec(text)) !== null) {
+    if (!/\d/.test(match[1])) continue;
     const raw = match[1].replace(/,/g, "");
     const value = Number(raw);
     if (!Number.isFinite(value)) continue;
